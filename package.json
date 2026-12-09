@@ -4,7 +4,7 @@
   "private": true,
   "description": "一句话长成一颗星球：带账号、云端保存与分享的互动网页",
   "scripts": {
-    "start": "node server.js"
+    "start": "node --disable-warning=ExperimentalWarning server.js"
   },
   "engines": {
     "node": ">=22.13"
