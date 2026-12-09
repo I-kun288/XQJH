@@ -142,6 +142,18 @@ dialog.dialog::backdrop{background:rgba(2,3,10,.62)}
 #app.is-shared #btnSave,#app.is-shared #btnShare,#app.is-shared #btnPublic,#app.is-shared #btnReimagine,#app.is-shared #btnClear,#app.is-shared .planet-state{display:none}
 .btn{text-decoration:none;color:var(--ink)}
 .planet-state{margin:0 0 10px;font-size:13px;color:var(--ink-2)}
+.preview-note{margin:-4px 0 14px;padding:8px 10px;border-radius:10px;border:1px solid var(--line-2);background:rgba(170,184,255,.08);font-size:13px;color:var(--ink)}
+.shared-bar .btn{flex:none}
+#app.is-shared #account a[href="/explore"]{display:none}
+.not-available{padding:6px 0 2px}
+.not-available h2{font-family:var(--serif);font-size:24px;font-weight:600;margin-bottom:8px}
+.not-available p{color:var(--ink-2);font-size:15px}
+.na-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+.nickname-form{margin:0 0 14px;padding:12px;border-radius:14px;border:1px solid var(--line);background:rgba(3,5,16,.45)}
+.nickname-row{display:flex;gap:8px;margin-top:6px}
+.nickname-row input{flex:1;min-width:0;height:40px;padding:0 12px;border-radius:10px;border:1px solid var(--line-2);background:rgba(3,5,16,.6);font-size:16px}
+.nickname-form .dialog-note{margin:8px 0 0}
+.card-time{font-size:12px;color:var(--ink-3)}
 .explore-entry{font-size:13px}
 .explore-entry a{color:var(--accent)}
 
@@ -288,8 +300,16 @@ details.rules[open] summary::before{content:"–"}
     <p class="hero-sub">写下一句话，星尘会为它凝成一颗独一无二的星球。</p>
     <div id="sharedBar" class="shared-bar" hidden>
       <span id="sharedText"></span>
-      <a class="btn small" href="/explore">探索公开的星球</a>
-      <a class="btn small" href="/">我也要生成一颗</a>
+      <a class="btn small" href="/explore">← 返回探索</a>
+      <a class="btn small" href="/">生成我的星球</a>
+    </div>
+    <div id="notAvailable" class="not-available" hidden>
+      <h2 id="naTitle">内容不可用</h2>
+      <p id="naText"></p>
+      <div class="na-actions">
+        <a class="btn small" href="/explore">去探索公开的星球</a>
+        <a class="btn small primary" href="/">生成自己的星球</a>
+      </div>
     </div>
     <form id="form" novalidate>
       <label class="field-label" for="sentence">你想说的一句话</label>
@@ -317,7 +337,7 @@ details.rules[open] summary::before{content:"–"}
   <div id="panel">
     <section id="info" class="panel" aria-labelledby="infoTitle">
       <h2 id="infoTitle">这颗星球</h2>
-      <label class="field-label" for="planetName">星球名称（可编辑）</label>
+      <label class="field-label" for="planetName" id="nameLabel">星球名称（可编辑）</label>
       <input id="planetName" type="text" maxlength="24" autocomplete="off" spellcheck="false">
       <p class="origin">源自这句话：<q id="originText"></q></p>
       <ul id="traits" class="traits" aria-label="生成特征"></ul>
@@ -326,6 +346,7 @@ details.rules[open] summary::before{content:"–"}
 
     <section id="controls" class="panel" aria-labelledby="controlsTitle">
       <h2 id="controlsTitle">改变它</h2>
+      <p id="previewNote" class="preview-note" hidden>互动预览：这里的操作只影响你眼前的画面，不会修改或保存作者的星球。</p>
       <div class="slider">
         <div class="slider-head"><label for="time">演化阶段</label><output id="timeOut" for="time"></output></div>
         <input id="time" type="range" min="0" max="100" step="1" value="60">
@@ -401,6 +422,14 @@ details.rules[open] summary::before{content:"–"}
     <button type="button" class="btn small" id="planetsClose">关闭</button>
   </div>
   <p class="dialog-note">星球默认只有你自己能看到。“公开”会让它出现在探索页，任何人都能只读查看；“分享”只生成一个链接，只有拿到链接的人能看。两者都只有你能撤回。</p>
+  <form id="nicknameForm" class="nickname-form" novalidate>
+    <label class="field-label" for="nickname">公开昵称（选填）</label>
+    <div class="nickname-row">
+      <input id="nickname" type="text" maxlength="20" autocomplete="off" spellcheck="false" aria-describedby="nicknameHelp">
+      <button type="submit" class="btn small" id="nicknameSave">保存昵称</button>
+    </div>
+    <p id="nicknameHelp" class="dialog-note">显示在你公开的星球上；不填则显示为匿名。登录名不会公开。</p>
+  </form>
   <ul id="planetList" class="planet-list"></ul>
   <p id="planetsMsg" class="msg" role="status" aria-live="polite"></p>
 </dialog>
@@ -412,7 +441,7 @@ details.rules[open] summary::before{content:"–"}
   </header>
   <div class="explore-inner">
     <h1 id="exploreTitle" class="explore-title">公开的星球</h1>
-    <p class="explore-sub">这里只展示主人主动公开的星球。</p>
+    <p class="explore-sub">这里只展示主人主动公开的星球，按最近公开的时间排列。</p>
     <p id="exploreMsg" class="msg" role="status" aria-live="polite"></p>
     <ul id="exploreList" class="explore-grid"></ul>
     <div class="explore-more">
@@ -1783,6 +1812,7 @@ let timeInput, timeOut, chaosInput, chaosOut, btnGenerate, btnReimagine, btnSave
 let accountBox, authDialog, authForm, authTitle, authNote, authUser, authPass, authMsg, authSubmit, authSwitch, authCancel;
 let planetsDialog, planetList, planetsMsg, planetsClose, btnShare, sharedBar, sharedText;
 let btnPublic, planetState, exploreEl, exploreList, exploreMsg, btnMore, exploreCount, exploreEntry;
+let controlsTitle, previewNote, nameLabel, notAvailable, naTitle, naText, nicknameForm, nicknameInput, nicknameSave;
 
 function cacheDom() {
   app = $('app'); sky = $('sky'); sctx = sky.getContext('2d'); stage = $('stage');
@@ -1799,6 +1829,9 @@ function cacheDom() {
   btnShare = $('btnShare'); sharedBar = $('sharedBar'); sharedText = $('sharedText');
   btnPublic = $('btnPublic'); planetState = $('planetState');
   exploreEl = $('explore'); exploreList = $('exploreList'); exploreMsg = $('exploreMsg'); btnMore = $('btnMore'); exploreCount = $('exploreCount'); exploreEntry = $('exploreEntry');
+  controlsTitle = $('controlsTitle'); previewNote = $('previewNote'); nameLabel = $('nameLabel');
+  notAvailable = $('notAvailable'); naTitle = $('naTitle'); naText = $('naText');
+  nicknameForm = $('nicknameForm'); nicknameInput = $('nickname'); nicknameSave = $('nicknameSave');
 }
 function makeMarkerButtons() {
   const box = $('markers');
@@ -2062,7 +2095,7 @@ function clearScene() {
   sentence.value = ''; updateCounter();
   setSliders(DEFAULTS.time, DEFAULTS.chaos);
   confirmBox.hidden = true; btnClear.setAttribute('aria-expanded', 'false');
-  nameInput.readOnly = false;
+  leavePreviewMode();
   setStatus('');
   syncPhase();
   applyBackdropCSS(backdropSpec());
@@ -2167,7 +2200,21 @@ async function logout() {
 }
 
 /* ---- 账号里的星球 ---- */
-function exitShared() { cloud.shared = false; app.classList.remove('is-shared'); sharedBar.hidden = true; nameInput.readOnly = false; }
+/** 只读页面：控件区改成“互动预览”，并明确说明操作不会影响作者的星球 */
+function enterPreviewMode() {
+  controlsTitle.textContent = '互动预览';
+  previewNote.hidden = false;
+  nameLabel.textContent = '星球名称';
+  nameInput.readOnly = true;
+}
+function leavePreviewMode() {
+  controlsTitle.textContent = '改变它';
+  previewNote.hidden = true;
+  nameLabel.textContent = '星球名称（可编辑）';
+  nameInput.readOnly = false;
+  notAvailable.hidden = true;
+}
+function exitShared() { cloud.shared = false; app.classList.remove('is-shared'); sharedBar.hidden = true; leavePreviewMode(); }
 function restoreFromCloud(p) {
   exitShared();
   cloud.currentId = p.id; cloud.currentKey = planetKey(p.sentence, p.variant);
@@ -2346,6 +2393,7 @@ async function copyText(text) {
 /* ---- “我的星球”列表 ---- */
 function openPlanets() {
   renderPlanetList();
+  nicknameInput.value = (cloud.user && cloud.user.nickname) || '';
   planetsMsg.textContent = ''; planetsMsg.dataset.kind = 'info';
   showDialog(planetsDialog);
   loadPlanetList().then(renderPlanetList).catch((e) => { planetsMsg.textContent = e.message; planetsMsg.dataset.kind = 'err'; });
@@ -2390,6 +2438,18 @@ async function setShared(p, shared) {
     if (e.status === 401) { closePlanets(); cloud.user = null; renderAccount(); openAuth('login'); }
   }
 }
+/** 保存公开昵称：留空等于清除，之后公开的星球显示为匿名 */
+async function submitNickname(e) {
+  e.preventDefault();
+  if (!cloud.user) return;
+  nicknameSave.disabled = true;
+  try {
+    cloud.user = (await api('POST', '/api/me/nickname', { nickname: nicknameInput.value.trim() || null })).user;
+    nicknameInput.value = cloud.user.nickname || '';
+    setPlanetsMsg(cloud.user.nickname ? `公开昵称已设为「${cloud.user.nickname}」。` : '已清除昵称，你公开的星球会显示为匿名。', false);
+  } catch (err) { setPlanetsMsg(err.message, true); }
+  finally { nicknameSave.disabled = false; }
+}
 async function deletePlanet(p) {
   try {
     await api('DELETE', `/api/planets/${p.id}`);
@@ -2401,26 +2461,31 @@ async function deletePlanet(p) {
 }
 
 /* ---- 别人分享或公开的星球：只读 ---- */
-async function initReadonly(url, label) {
+async function initReadonly(url, label, failTitle) {
   cloud.shared = true;
   app.classList.add('is-shared');
   sharedBar.hidden = false;
-  nameInput.readOnly = true;          // 只读页面里改名只影响自己屏幕，不会保存
+  notAvailable.hidden = true;
+  enterPreviewMode();
   sharedText.textContent = '正在打开星球…';
   try {
     const p = (await api('GET', url)).planet;
     sharedText.textContent = label(p);
     setSliders(p.time, p.chaos);
     await generate({ text: p.sentence, variant: p.variant, restore: { name: p.name, nameEdited: true } });
-    setStatus('可以拖动旋转、点选生命、调节滑杆；这些改动只留在你的屏幕上。');
+    setStatus('这是互动预览：拖动旋转、点选生命、调节滑杆都只影响你眼前的画面，不会修改或保存作者的星球。');
   } catch (e) {
-    // 链接无效：收起舞台，把原因显示在输入面板里
+    // 星球不存在、已撤回或已设为私密：只显示“内容不可用”，不泄露任何星球内容
     app.classList.remove('has-planet'); app.classList.add('is-intro');
-    sharedText.textContent = e.message;
+    sharedBar.hidden = true;
+    naTitle.textContent = failTitle;
+    naText.textContent = e.message;
+    notAvailable.hidden = false;
   }
 }
-const initShared = (token) => initReadonly('/api/shared/' + encodeURIComponent(token), (p) => `「${p.owner}」分享的星球 · 只读`);
-const initPublic = (token) => initReadonly('/api/public/planets/' + encodeURIComponent(token), (p) => `「${p.owner}」公开的星球 · 只读`);
+const byOwner = (p, verb) => (p.owner ? `「${p.owner}」${verb}的星球 · 只读` : `一位匿名用户${verb}的星球 · 只读`);
+const initShared = (token) => initReadonly('/api/shared/' + encodeURIComponent(token), (p) => byOwner(p, '分享'), '链接已失效');
+const initPublic = (token) => initReadonly('/api/public/planets/' + encodeURIComponent(token), (p) => byOwner(p, '公开'), '这颗星球没有公开');
 
 /* ---- 探索页：展示所有公开的星球 ---- */
 function initExplore() {
@@ -2434,6 +2499,7 @@ async function loadExplore(page) {
   if (ex.loading) return;
   ex.loading = true;
   if (page === 1) { exploreList.replaceChildren(); btnMore.hidden = true; exploreCount.textContent = ''; }
+  btnMore.disabled = true; btnMore.textContent = '加载中…';
   exploreMsg.textContent = '正在加载…'; exploreMsg.dataset.kind = 'info';
   try {
     const data = await api('GET', '/api/public/planets?page=' + page);
@@ -2452,23 +2518,43 @@ async function loadExplore(page) {
     exploreMsg.textContent = '';
   } catch (e) {
     exploreMsg.textContent = '读取公开星球失败：' + e.message; exploreMsg.dataset.kind = 'err';
-  } finally { ex.loading = false; }
+  } finally { ex.loading = false; btnMore.disabled = false; btnMore.textContent = '加载更多'; }
+}
+/** 把公开时间说成人话；没有这个字段就什么也不显示 */
+function timeAgo(ms) {
+  if (typeof ms !== 'number' || !(ms > 0)) return '';
+  const diff = Date.now() - ms;
+  if (diff < 0) return '';
+  const min = Math.floor(diff / 60000);
+  if (min < 1) return '刚刚公开';
+  if (min < 60) return `${min} 分钟前公开`;
+  const hour = Math.floor(min / 60);
+  if (hour < 24) return `${hour} 小时前公开`;
+  const day = Math.floor(hour / 24);
+  if (day < 30) return `${day} 天前公开`;
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} 公开`;
 }
 function exploreCard(p) {
   const url = publicUrl(p.token);
   const li = el('li', 'planet-card');
   const thumb = el('a', 'card-thumb');
   thumb.href = url;
-  if (p.thumb) {
+  const showEmptyThumb = (text) => thumb.replaceChildren(el('span', 'thumb-empty', text));
+  if (typeof p.thumb === 'string' && p.thumb.startsWith('data:image/jpeg;base64,')) {
     const img = el('img');
-    img.src = p.thumb; img.alt = `「${p.name}」的预览图`; img.width = 160; img.height = 160; img.loading = 'lazy';
+    img.alt = `「${p.name}」的预览图`; img.width = 160; img.height = 160; img.loading = 'lazy';
+    img.addEventListener('error', () => showEmptyThumb('预览图加载失败'));      // 图片坏了就换成占位
+    img.src = p.thumb;
     thumb.append(img);
-  } else thumb.append(el('span', 'thumb-empty', '暂无预览'));
+  } else showEmptyThumb('暂无预览');
   li.append(thumb, el('h3', '', p.name), el('p', 'card-sentence', '「' + p.sentence + '」'));
   let traits = [];
   try { traits = makeRecipe(analyzeText(p.sentence), p.variant).traits.slice(0, 3); } catch (e) { traits = []; }
   if (traits.length) { const ul = el('ul', 'card-tags'); for (const t of traits) ul.append(el('li', '', t)); li.append(ul); }
-  li.append(el('p', 'card-owner', '由 ' + p.owner + ' 创建'));
+  li.append(el('p', 'card-owner', p.owner ? `由 ${p.owner} 创建` : '由一位匿名用户创建'));
+  const when = timeAgo(p.publishedAt);
+  if (when) li.append(el('p', 'card-time', when));
   const go = el('a', 'btn small', '进入星球');
   go.href = url;
   li.append(go);
@@ -2568,6 +2654,7 @@ function bindEvents() {
   authSwitch.addEventListener('click', () => openAuth(authMode === 'login' ? 'register' : 'login'));
   authCancel.addEventListener('click', closeAuth);
   planetsClose.addEventListener('click', closePlanets);
+  nicknameForm.addEventListener('submit', submitNickname);
   btnPause.addEventListener('click', () => { state.paused = !state.paused; applyMotionPref(); invalidate(); });
   btnClear.addEventListener('click', () => { if (confirmBox.hidden) openConfirm(); else closeConfirm(); });
   btnClearNo.addEventListener('click', closeConfirm);

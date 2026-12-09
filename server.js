@@ -63,6 +63,7 @@ db.exec(`
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     username      TEXT NOT NULL,
     username_key  TEXT NOT NULL UNIQUE,
+    nickname      TEXT,
     password_hash TEXT NOT NULL,
     created_at    INTEGER NOT NULL
   );
@@ -97,15 +98,19 @@ if (!planetColumns.has('is_public')) db.exec('ALTER TABLE planets ADD COLUMN is_
 if (!planetColumns.has('public_token')) db.exec('ALTER TABLE planets ADD COLUMN public_token TEXT');
 if (!planetColumns.has('published_at')) db.exec('ALTER TABLE planets ADD COLUMN published_at INTEGER');
 if (!planetColumns.has('thumb')) db.exec('ALTER TABLE planets ADD COLUMN thumb TEXT');
+// 公开昵称：只有用户自己设置过才会展示；登录名永远不对外公开
+const userColumns = new Set(db.prepare('PRAGMA table_info(users)').all().map((c) => c.name));
+if (!userColumns.has('nickname')) db.exec('ALTER TABLE users ADD COLUMN nickname TEXT');
 db.exec(`
   CREATE UNIQUE INDEX IF NOT EXISTS idx_planets_public_token ON planets(public_token) WHERE public_token IS NOT NULL;
   CREATE INDEX IF NOT EXISTS idx_planets_public ON planets(is_public, published_at DESC);
 `);
 const stmt = {
-  userByKey: db.prepare('SELECT id, username, password_hash FROM users WHERE username_key = ?'),
+  userByKey: db.prepare('SELECT id, username, nickname, password_hash FROM users WHERE username_key = ?'),
   insertUser: db.prepare('INSERT INTO users (username, username_key, password_hash, created_at) VALUES (?, ?, ?, ?)'),
+  updateNickname: db.prepare('UPDATE users SET nickname = ? WHERE id = ?'),
   insertSession: db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)'),
-  sessionUser: db.prepare(`SELECT u.id, u.username FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?`),
+  sessionUser: db.prepare(`SELECT u.id, u.username, u.nickname FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?`),
   deleteSession: db.prepare('DELETE FROM sessions WHERE token_hash = ?'),
   purgeSessions: db.prepare('DELETE FROM sessions WHERE expires_at <= ?'),
   listPlanets: db.prepare(`SELECT id, name, sentence, variant, time, chaos, share_token, is_public, public_token, (thumb IS NOT NULL) AS has_thumb, updated_at
@@ -118,13 +123,13 @@ const stmt = {
   deletePlanet: db.prepare('DELETE FROM planets WHERE id = ? AND user_id = ?'),
   sharePlanet: db.prepare('UPDATE planets SET share_token = ? WHERE id = ? AND user_id = ?'),
   publicPlanet: db.prepare('UPDATE planets SET is_public = ?, public_token = ?, published_at = ? WHERE id = ? AND user_id = ?'),
-  sharedPlanet: db.prepare(`SELECT p.name, p.sentence, p.variant, p.time, p.chaos, u.username AS owner
+  sharedPlanet: db.prepare(`SELECT p.name, p.sentence, p.variant, p.time, p.chaos, u.nickname AS owner
     FROM planets p JOIN users u ON u.id = p.user_id WHERE p.share_token = ?`),
-  // 公开列表与详情：只读 is_public = 1 的星球，且只取展示需要的字段
-  publicList: db.prepare(`SELECT p.public_token, p.name, p.sentence, p.variant, p.time, p.chaos, p.thumb, p.published_at, u.username AS owner
+  // 公开列表与详情：只读 is_public = 1 的星球，且只取展示需要的字段（创建者只给公开昵称，不给登录名）
+  publicList: db.prepare(`SELECT p.public_token, p.name, p.sentence, p.variant, p.time, p.chaos, p.thumb, p.published_at, u.nickname AS owner
     FROM planets p JOIN users u ON u.id = p.user_id WHERE p.is_public = 1 ORDER BY p.published_at DESC, p.id DESC LIMIT ? OFFSET ?`),
   publicCount: db.prepare('SELECT COUNT(*) AS n FROM planets WHERE is_public = 1'),
-  publicDetail: db.prepare(`SELECT p.public_token, p.name, p.sentence, p.variant, p.time, p.chaos, p.published_at, u.username AS owner
+  publicDetail: db.prepare(`SELECT p.public_token, p.name, p.sentence, p.variant, p.time, p.chaos, p.published_at, u.nickname AS owner
     FROM planets p JOIN users u ON u.id = p.user_id WHERE p.is_public = 1 AND p.public_token = ?`),
 };
 
@@ -284,7 +289,7 @@ const toPlanet = (row) => ({
 /** 对外公开的数据：只有展示需要的字段，不含用户 ID、内部编号、分享令牌等 */
 const toPublic = (row) => ({
   token: row.public_token, name: row.name, sentence: row.sentence, variant: Number(row.variant), time: Number(row.time), chaos: Number(row.chaos),
-  owner: row.owner, thumb: row.thumb || null, publishedAt: Number(row.published_at),
+  owner: row.owner || null, thumb: row.thumb || null, publishedAt: Number(row.published_at),
 });
 
 /* ---------- 会话 ---------- */
@@ -292,7 +297,7 @@ function currentUser(req) {
   const token = parseCookies(req)[SESSION_COOKIE];
   if (!token || token.length > 200) return null;
   const row = stmt.sessionUser.get(sha256(token), now());
-  return row ? { id: Number(row.id), username: row.username } : null;
+  return row ? { id: Number(row.id), username: row.username, nickname: row.nickname || null } : null;
 }
 function requireUser(req) {
   const user = currentUser(req);
@@ -342,6 +347,22 @@ async function handleApi(req, res, url, pathname) {
 
   if (parts[1] === 'me' && parts.length === 2 && isGet) return sendJson(res, 200, { user: currentUser(req) });
 
+  // 公开昵称：显示在用户公开的星球上；留空则显示为匿名。登录名不会对外公开。
+  if (parts[1] === 'me' && parts[2] === 'nickname' && parts.length === 3 && method === 'POST') {
+    const user = requireUser(req);
+    rateLimit('write:' + user.id, 120, 60 * 1000);
+    const body = await readJson(req);
+    let nickname = null;
+    if (body.nickname !== null && body.nickname !== undefined && body.nickname !== '') {
+      if (typeof body.nickname !== 'string') throw httpError(400, '昵称格式不对。');
+      const n = body.nickname.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim();
+      if (codePoints(n).length > 20) throw httpError(400, '昵称最多 20 个字符。');
+      nickname = n || null;
+    }
+    stmt.updateNickname.run(nickname, user.id);
+    return sendJson(res, 200, { user: { id: user.id, username: user.username, nickname } });
+  }
+
   if (parts[1] === 'register' && parts.length === 2 && method === 'POST') {
     rateLimit('reg:' + clientIp(req), 8, 10 * 60 * 1000);
     const body = await readJson(req);
@@ -352,7 +373,7 @@ async function handleApi(req, res, url, pathname) {
     try { id = Number(stmt.insertUser.run(name.display, name.key, hash, now()).lastInsertRowid); }
     catch (e) { throw httpError(409, '这个用户名已经被占用了，换一个试试。'); }
     startSession(res, req, id);
-    return sendJson(res, 201, { user: { id, username: name.display } });
+    return sendJson(res, 201, { user: { id, username: name.display, nickname: null } });
   }
 
   if (parts[1] === 'login' && parts.length === 2 && method === 'POST') {
@@ -366,7 +387,7 @@ async function handleApi(req, res, url, pathname) {
     if (!row) { await hashPassword(password || 'x'); throw httpError(401, '用户名或密码不正确。'); }   // 找不到用户时也做一次哈希，避免通过响应时间猜出用户名
     if (!(await verifyPassword(password, row.password_hash))) throw httpError(401, '用户名或密码不正确。');
     startSession(res, req, Number(row.id));
-    return sendJson(res, 200, { user: { id: Number(row.id), username: row.username } });
+    return sendJson(res, 200, { user: { id: Number(row.id), username: row.username, nickname: row.nickname || null } });
   }
 
   if (parts[1] === 'logout' && parts.length === 2 && method === 'POST') {
@@ -446,7 +467,7 @@ async function handleApi(req, res, url, pathname) {
   if (parts[1] === 'shared' && parts.length === 3 && isGet && SHARE_RE.test(parts[2])) {
     const row = stmt.sharedPlanet.get(parts[2]);
     if (!row) throw httpError(404, '这个分享链接无效，或者已经取消分享。');
-    return sendJson(res, 200, { planet: { name: row.name, sentence: row.sentence, variant: Number(row.variant), time: Number(row.time), chaos: Number(row.chaos), owner: row.owner } });
+    return sendJson(res, 200, { planet: { name: row.name, sentence: row.sentence, variant: Number(row.variant), time: Number(row.time), chaos: Number(row.chaos), owner: row.owner || null } });
   }
 
   return sendJson(res, 404, { error: '没有这个接口。' });
