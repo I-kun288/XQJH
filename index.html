@@ -69,7 +69,7 @@ button,input{font:inherit;color:inherit}
 #app.has-planet #composer{grid-area:top;position:relative;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
 #app.has-planet #panel{grid-area:panel;display:flex;flex-direction:column;gap:10px;overflow-y:auto;overscroll-behavior:contain;padding:2px;margin:-2px}
 #app.has-planet #info,#app.has-planet #controls,#app.has-planet #life{overflow:visible;flex:none}
-#app.has-planet .hero,#app.has-planet .hero-sub,#app.has-planet .examples{display:none}
+#app.has-planet .hero,#app.has-planet .hero-sub,#app.has-planet .examples,#app.has-planet .explore-entry{display:none}
 #app.has-planet .brand{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #app.has-planet #form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 8px;align-items:center}
 #app.has-planet #form .field-label{grid-column:1/-1}
@@ -138,8 +138,35 @@ dialog.dialog::backdrop{background:rgba(2,3,10,.62)}
 .planet-empty{font-size:13px;color:var(--ink-3);padding:6px 2px}
 .status .share-url{display:block;margin:6px 0;color:var(--accent);overflow-wrap:anywhere}
 .shared-bar{display:flex;align-items:center;flex-wrap:wrap;gap:10px 12px;font-size:14px;color:var(--ink-2)}
-#app.is-shared #form,#app.is-shared .examples,#app.is-shared .hero,#app.is-shared .hero-sub,
-#app.is-shared #btnSave,#app.is-shared #btnShare,#app.is-shared #btnReimagine,#app.is-shared #btnClear{display:none}
+#app.is-shared #form,#app.is-shared .examples,#app.is-shared .hero,#app.is-shared .hero-sub,#app.is-shared .explore-entry,
+#app.is-shared #btnSave,#app.is-shared #btnShare,#app.is-shared #btnPublic,#app.is-shared #btnReimagine,#app.is-shared #btnClear,#app.is-shared .planet-state{display:none}
+.btn{text-decoration:none;color:var(--ink)}
+.planet-state{margin:0 0 10px;font-size:13px;color:var(--ink-2)}
+.explore-entry{font-size:13px}
+.explore-entry a{color:var(--accent)}
+
+/* ---------- 探索页：公开的星球 ---------- */
+#explore{position:fixed;inset:0;z-index:3;overflow-y:auto;padding:max(16px,env(safe-area-inset-top)) 16px 48px}
+.explore-top{display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:1080px;margin:0 auto 28px}
+.explore-top .brand{text-decoration:none;color:var(--ink-2)}
+.explore-inner{max-width:1080px;margin:0 auto}
+.explore-title{font-family:var(--serif);font-size:clamp(26px,5vw,38px);font-weight:600;letter-spacing:.04em}
+.explore-sub{margin-top:6px;color:var(--ink-2)}
+.explore-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:14px;margin-top:20px}
+.planet-card{display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:16px;border:1px solid var(--line);background:var(--panel);min-width:0}
+.card-thumb{display:block;aspect-ratio:1/1;border-radius:12px;overflow:hidden;background:#05060f;border:1px solid var(--line)}
+.card-thumb img{display:block;width:100%;height:100%;object-fit:cover}
+.thumb-empty{display:grid;place-items:center;width:100%;height:100%;padding:8px;font-size:12px;color:var(--ink-3);text-align:center}
+.planet-card h3{font-family:var(--serif);font-size:18px;font-weight:600;overflow-wrap:anywhere}
+.card-sentence{font-size:13px;color:var(--ink-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.card-tags{display:flex;flex-wrap:wrap;gap:6px}
+.card-tags li{padding:2px 8px;border-radius:999px;border:1px solid var(--line-2);font-size:12px;color:var(--ink-2)}
+.card-owner{font-size:12px;color:var(--ink-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.planet-card .btn{margin-top:auto;width:100%}
+.explore-empty{grid-column:1/-1;padding:36px 16px;text-align:center;color:var(--ink-2);border:1px dashed var(--line-2);border-radius:16px;line-height:1.9}
+.explore-empty a{color:var(--accent)}
+.explore-more{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:14px;margin-top:22px}
+.explore-count{font-size:13px;color:var(--ink-3)}
 
 /* ---------- 按钮与滑杆 ---------- */
 .btn{min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--line-2);background:rgba(255,255,255,.05);
@@ -261,6 +288,7 @@ details.rules[open] summary::before{content:"–"}
     <p class="hero-sub">写下一句话，星尘会为它凝成一颗独一无二的星球。</p>
     <div id="sharedBar" class="shared-bar" hidden>
       <span id="sharedText"></span>
+      <a class="btn small" href="/explore">探索公开的星球</a>
       <a class="btn small" href="/">我也要生成一颗</a>
     </div>
     <form id="form" novalidate>
@@ -279,6 +307,7 @@ details.rules[open] summary::before{content:"–"}
       <button type="button" class="chip" data-example="我点燃了一整个冬天的雪！">我点燃了一整个冬天的雪！</button>
       <button type="button" class="chip" data-example="What if the last train leaves at dawn?">What if the last train leaves at dawn?</button>
     </div>
+    <p class="explore-entry" id="exploreEntry" hidden><a href="/explore">看看大家公开的星球 →</a></p>
   </section>
 
   <div id="stage" role="group" aria-label="星球视图">
@@ -307,9 +336,11 @@ details.rules[open] summary::before{content:"–"}
         <input id="chaos" type="range" min="0" max="100" step="1" value="40">
         <div class="ticks" aria-hidden="true"><span>有序</span><span>混沌</span></div>
       </div>
+      <p id="planetState" class="planet-state"></p>
       <div class="actions">
         <button type="button" class="btn" id="btnReimagine">重新想象</button>
         <button type="button" class="btn" id="btnSave">保存星球</button>
+        <button type="button" class="btn" id="btnPublic">公开星球</button>
         <button type="button" class="btn" id="btnShare">分享星球</button>
         <button type="button" class="btn" id="btnExport">导出图片</button>
         <button type="button" class="btn" id="btnPause" aria-pressed="false">暂停自转</button>
@@ -369,10 +400,27 @@ details.rules[open] summary::before{content:"–"}
     <h2 id="planetsTitle">我的星球</h2>
     <button type="button" class="btn small" id="planetsClose">关闭</button>
   </div>
-  <p class="dialog-note">星球默认只有你自己能看到。点“分享”会生成一个链接，拿到链接的人只能只读查看，不能修改或删除。</p>
+  <p class="dialog-note">星球默认只有你自己能看到。“公开”会让它出现在探索页，任何人都能只读查看；“分享”只生成一个链接，只有拿到链接的人能看。两者都只有你能撤回。</p>
   <ul id="planetList" class="planet-list"></ul>
   <p id="planetsMsg" class="msg" role="status" aria-live="polite"></p>
 </dialog>
+
+<section id="explore" class="explore" hidden aria-labelledby="exploreTitle">
+  <header class="explore-top">
+    <a class="brand" href="/">一句话长成一颗星球</a>
+    <a class="btn small" href="/">生成我的星球</a>
+  </header>
+  <div class="explore-inner">
+    <h1 id="exploreTitle" class="explore-title">公开的星球</h1>
+    <p class="explore-sub">这里只展示主人主动公开的星球。</p>
+    <p id="exploreMsg" class="msg" role="status" aria-live="polite"></p>
+    <ul id="exploreList" class="explore-grid"></ul>
+    <div class="explore-more">
+      <button type="button" class="btn" id="btnMore" hidden>加载更多</button>
+      <span id="exploreCount" class="explore-count"></span>
+    </div>
+  </div>
+</section>
 
 <script>
 (() => {
@@ -1734,6 +1782,7 @@ let app, form, sentence, counter, formMsg, examples, nameInput, originText, trai
 let timeInput, timeOut, chaosInput, chaosOut, btnGenerate, btnReimagine, btnSave, btnExport, btnPause, btnClear, confirmBox, btnClearYes, btnClearNo, statusEl, storageNote, confirmText;
 let accountBox, authDialog, authForm, authTitle, authNote, authUser, authPass, authMsg, authSubmit, authSwitch, authCancel;
 let planetsDialog, planetList, planetsMsg, planetsClose, btnShare, sharedBar, sharedText;
+let btnPublic, planetState, exploreEl, exploreList, exploreMsg, btnMore, exploreCount, exploreEntry;
 
 function cacheDom() {
   app = $('app'); sky = $('sky'); sctx = sky.getContext('2d'); stage = $('stage');
@@ -1748,6 +1797,8 @@ function cacheDom() {
   authUser = $('authUser'); authPass = $('authPass'); authMsg = $('authMsg'); authSubmit = $('authSubmit'); authSwitch = $('authSwitch'); authCancel = $('authCancel');
   planetsDialog = $('planetsDialog'); planetList = $('planetList'); planetsMsg = $('planetsMsg'); planetsClose = $('planetsClose');
   btnShare = $('btnShare'); sharedBar = $('sharedBar'); sharedText = $('sharedText');
+  btnPublic = $('btnPublic'); planetState = $('planetState');
+  exploreEl = $('explore'); exploreList = $('exploreList'); exploreMsg = $('exploreMsg'); btnMore = $('btnMore'); exploreCount = $('exploreCount'); exploreEntry = $('exploreEntry');
 }
 function makeMarkerButtons() {
   const box = $('markers');
@@ -1806,7 +1857,7 @@ function syncPhase() {
   app.setAttribute('aria-busy', state.phase === 'busy' ? 'true' : 'false');
   btnGenerate.disabled = state.phase === 'busy';
   btnReimagine.disabled = btnSave.disabled = btnShare.disabled = state.phase !== 'ready';
-  updateShareButton();
+  updatePlanetButtons();
 }
 function showFormMsg(text, isError) {
   formMsg.textContent = isError ? '⚠ ' + text : text;
@@ -2011,6 +2062,7 @@ function clearScene() {
   sentence.value = ''; updateCounter();
   setSliders(DEFAULTS.time, DEFAULTS.chaos);
   confirmBox.hidden = true; btnClear.setAttribute('aria-expanded', 'false');
+  nameInput.readOnly = false;
   setStatus('');
   syncPhase();
   applyBackdropCSS(backdropSpec());
@@ -2029,12 +2081,13 @@ function resetAll() {
  * 8. 账号、云端保存与分享（未登录时退回本机存储）
  * ================================================================ */
 const STORE_KEY = 'sentence-planet/v1';
-const cloud = { enabled: /^https?:$/.test(location.protocol), offline: false, user: null, planets: [], max: 20, currentId: null, currentKey: '', shared: false };
+const cloud = { enabled: /^https?:$/.test(location.protocol), offline: false, user: null, planets: [], max: 20, currentId: null, currentKey: '', shared: false, view: '', explore: { page: 0, loading: false, total: 0, shown: 0 } };
 let authMode = 'login';
 const planetKey = (text, variant) => text + '\u0000' + variant;
 const shareUrl = (token) => location.origin + '/s/' + token;
+const publicUrl = (token) => location.origin + '/p/' + token;
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-const button = (text, cls, onClick) => { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', onClick); return b; };
+const button = (text, cls, onClick, id) => { const b = el('button', cls, text); b.type = 'button'; if (id) b.id = id; b.addEventListener('click', onClick); return b; };
 
 /** 调用后端接口；失败时抛出带中文说明的 Error（status 为 HTTP 状态码） */
 async function api(method, url, body) {
@@ -2051,13 +2104,16 @@ async function api(method, url, body) {
 function renderAccount() {
   accountBox.replaceChildren();
   if (!cloud.enabled) { accountBox.append(el('span', 'account-note', '账号功能需要通过本地服务器打开')); return; }
+  const exploreLink = el('a', 'btn small', '探索');
+  exploreLink.href = '/explore';
+  accountBox.append(exploreLink);
   if (!cloud.user) {
-    accountBox.append(cloud.offline ? el('span', 'account-note', '连不上服务器，账号功能暂不可用') : button('登录 / 注册', 'btn small', () => openAuth('login')));
+    accountBox.append(cloud.offline ? el('span', 'account-note', '连不上服务器，账号功能暂不可用') : button('登录 / 注册', 'btn small', () => openAuth('login'), 'btnAuth'));
     return;
   }
   const name = el('span', 'account-name', cloud.user.username);
   name.title = '已登录：' + cloud.user.username;
-  accountBox.append(button(cloud.planets.length ? `我的星球（${cloud.planets.length}）` : '我的星球', 'btn small', openPlanets), name, button('退出', 'btn small', logout));
+  accountBox.append(button(cloud.planets.length ? `我的星球（${cloud.planets.length}）` : '我的星球', 'btn small', openPlanets, 'btnMyPlanets'), name, button('退出', 'btn small', logout, 'btnLogout'));
 }
 
 /* ---- 登录与注册 ---- */
@@ -2111,17 +2167,17 @@ async function logout() {
 }
 
 /* ---- 账号里的星球 ---- */
-function exitShared() { cloud.shared = false; app.classList.remove('is-shared'); sharedBar.hidden = true; }
+function exitShared() { cloud.shared = false; app.classList.remove('is-shared'); sharedBar.hidden = true; nameInput.readOnly = false; }
 function restoreFromCloud(p) {
   exitShared();
   cloud.currentId = p.id; cloud.currentKey = planetKey(p.sentence, p.variant);
   setSliders(p.time, p.chaos);
-  generate({ text: p.sentence, variant: p.variant, restore: { name: p.name, nameEdited: true } });
+  return generate({ text: p.sentence, variant: p.variant, restore: { name: p.name, nameEdited: true } });
 }
 async function loadPlanetList() {
   const data = await api('GET', '/api/planets');
   cloud.planets = data.planets; cloud.max = data.max || 20;
-  renderAccount(); updateShareButton();
+  renderAccount(); updatePlanetButtons();
 }
 /** 当前画面上的星球如果就是账号里保存的那一颗，返回它 */
 function currentCloudPlanet() {
@@ -2132,16 +2188,58 @@ function replacePlanet(p) {
   if (i >= 0) cloud.planets.splice(i, 1);
   cloud.planets.unshift(p);
 }
-function updateShareButton() { btnShare.textContent = (currentCloudPlanet() || {}).shared ? '取消分享' : '分享星球'; }
+/** 把当前星球画成一张小预览图（160×160 的 JPEG），保存或公开时一起交给服务器 */
+function renderThumb(pl) {
+  const size = 160, rec = pl.recipe;
+  const outer = rec.rings ? rec.rings.rOut : 1.12;
+  const R = Math.round(Math.min(60, size / (outer * 2 + 0.3)));
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d'), bg = g.createRadialGradient(size / 2, size * 0.45, 0, size / 2, size / 2, size * 0.78);
+  bg.addColorStop(0, '#121a40'); bg.addColorStop(1, '#05060f');
+  g.fillStyle = bg; g.fillRect(0, 0, size, size);
+  // 渲染用的是全局视图：先临时切到缩略图尺寸，画完再切回主画面
+  const keep = { cx: view.cx, cy: view.cy, R: view.R, Rbuf: view.Rbuf, scale: view.scale };
+  view.cx = size / 2; view.cy = size / 2; view.R = R; view.Rbuf = R; view.scale = 1;
+  try {
+    buildGeometry(pl);
+    shadePlanet(pl);
+    drawRings(g, view.cx, view.cy, R, pl, false);
+    drawHalo(g, view.cx, view.cy, R, pl);
+    g.drawImage(pl.canvas, view.cx - R - 1, view.cy - R - 1, pl.S, pl.S);
+    drawRings(g, view.cx, view.cy, R, pl, true);
+  } finally {
+    Object.assign(view, keep);
+    buildGeometry(pl);
+  }
+  let url = c.toDataURL('image/jpeg', 0.8);
+  if (url.length > 38000) url = c.toDataURL('image/jpeg', 0.6);
+  return url;
+}
+/** 根据当前星球在账号里的状态，更新“分享”“公开”按钮和状态说明 */
+function updatePlanetButtons() {
+  const p = currentCloudPlanet(), ready = state.phase === 'ready';
+  btnShare.textContent = p && p.shared ? '取消分享' : '分享星球';
+  btnPublic.textContent = p && p.isPublic ? '设为私密' : '公开星球';
+  btnPublic.disabled = !ready || !cloud.enabled;
+  let text;
+  if (!cloud.enabled) text = '当前状态：私密 · 保存在这台设备的浏览器里';
+  else if (!cloud.user) text = '当前状态：私密 · 未登录，保存在这台设备的浏览器里';
+  else if (!p) text = '当前状态：私密 · 还没有保存到账号';
+  else text = '当前状态：' + (p.isPublic ? '已公开 · 出现在探索页' : '私密 · 只有你自己能看到') + (p.shared ? ' · 另有分享链接' : '');
+  planetState.textContent = text;
+}
 async function saveToCloud() {
   const key = planetKey(state.text, state.variant);
   const existing = cloud.currentId !== null && cloud.currentKey === key;
-  const body = { name: state.name, sentence: state.text, variant: state.variant, time: state.time, chaos: state.chaos };
+  let thumb = null;
+  try { thumb = renderThumb(state.planet); } catch (e) { thumb = null; }      // 预览图只是锦上添花，失败不影响保存
+  const body = { name: state.name, sentence: state.text, variant: state.variant, time: state.time, chaos: state.chaos, thumb };
   const data = await api(existing ? 'PUT' : 'POST', existing ? `/api/planets/${cloud.currentId}` : '/api/planets', body);
   cloud.currentId = data.planet.id; cloud.currentKey = key;
   replacePlanet(data.planet);
   clearGuestSave();
-  renderAccount(); updateShareButton();
+  renderAccount(); updatePlanetButtons();
   setStatus(existing ? `已更新账号里的「${data.planet.name}」。` : `已保存到账号：「${data.planet.name}」。在“我的星球”里可以查看、分享或删除。`);
   return data.planet;
 }
@@ -2165,7 +2263,7 @@ async function shareCurrent() {
     const saved = currentCloudPlanet() || (await saveToCloud());
     const data = await api('POST', `/api/planets/${saved.id}/share`, { shared: !saved.shared });
     replacePlanet(data.planet);
-    updateShareButton();
+    updatePlanetButtons();
     if (data.planet.shared) showShareStatus(shareUrl(data.planet.shareToken));
     else setStatus('已取消分享，链接已失效。');
   } catch (e) {
@@ -2179,6 +2277,58 @@ function showShareStatus(url) {
   a.href = url; a.target = '_blank'; a.rel = 'noopener';
   const b = button('复制链接', 'btn small', async () => { b.textContent = (await copyText(url)) ? '已复制' : '请手动复制上面的链接'; });
   statusEl.replaceChildren(document.createTextNode('已开启分享：拿到这个链接的人都能只读查看。'), a, b);
+}
+/** “公开星球 / 设为私密”：作用于当前画面上的星球 */
+async function publishCurrent() {
+  if (!state.planet || state.phase !== 'ready') return;
+  if (!cloud.enabled) { setStatus('账号功能需要通过本地服务器打开。'); return; }
+  if (!cloud.user) { setStatus('登录后才能公开星球。'); openAuth('login'); return; }
+  btnPublic.disabled = true;
+  try {
+    const saved = currentCloudPlanet() || (await saveToCloud());
+    const data = await api('POST', `/api/planets/${saved.id}/public`, { public: !saved.isPublic });
+    replacePlanet(data.planet);
+    updatePlanetButtons();
+    if (data.planet.isPublic) showPublicStatus(data.planet);
+    else setStatus(`已设为私密：「${data.planet.name}」已从探索页移除。`);
+  } catch (e) {
+    setStatus(e.message);
+    if (e.status === 401) { cloud.user = null; cloud.planets = []; renderAccount(); openAuth('login'); }
+  }
+  finally { btnPublic.disabled = state.phase !== 'ready'; }
+}
+function showPublicStatus(p) {
+  const url = publicUrl(p.publicToken);
+  const a = el('a', 'share-url', url);
+  a.href = url; a.target = '_blank'; a.rel = 'noopener';
+  const b = button('复制链接', 'btn small', async () => { b.textContent = (await copyText(url)) ? '已复制' : '请手动复制上面的链接'; });
+  statusEl.replaceChildren(document.createTextNode(`已公开：「${p.name}」现在出现在探索页，任何人都能只读查看。`), a, b);
+}
+/** 在“我的星球”里切换公开状态 */
+async function setPublic(p, isPublic) {
+  if (isPublic && !p.hasThumb) {
+    // 早期保存的星球没有预览图：先载入画面生成一张，再公开
+    closePlanets();
+    setStatus(`正在为「${p.name}」生成预览图…`);
+    try { await restoreFromCloud(p); await saveToCloud(); }
+    catch (e) { setStatus('公开失败：' + e.message); return; }
+    const now = currentCloudPlanet();
+    if (!now) { setStatus('公开失败：星球没有载入成功，请稍后再试。'); return; }
+    await togglePublic(now, true);
+    return;
+  }
+  await togglePublic(p, isPublic);
+}
+async function togglePublic(p, isPublic) {
+  try {
+    const data = await api('POST', `/api/planets/${p.id}/public`, { public: isPublic });
+    replacePlanet(data.planet);
+    renderPlanetList(); updatePlanetButtons();
+    setPlanetsMsg(isPublic ? `已公开：「${data.planet.name}」现在出现在探索页。` : `已设为私密：「${data.planet.name}」已从探索页移除。`, false);
+  } catch (e) {
+    setPlanetsMsg(e.message, true);
+    if (e.status === 401) { closePlanets(); cloud.user = null; renderAccount(); openAuth('login'); }
+  }
 }
 async function copyText(text) {
   if (navigator.clipboard && window.isSecureContext) {
@@ -2211,7 +2361,7 @@ function renderPlanetList() {
 function planetRow(p) {
   const li = el('li', 'planet-row' + (currentCloudPlanet() === p ? ' is-current' : ''));
   const top = el('div', 'row-top');
-  top.append(el('h3', '', p.name), el('span', 'badge', p.shared ? '已分享' : '私密'));
+  top.append(el('h3', '', p.name), el('span', 'badge', (p.isPublic ? '已公开' : '私密') + (p.shared ? ' · 已分享' : '')));
   const actions = el('div', 'row-actions');
   const bDel = button('删除', 'btn small', async () => {
     if (bDel.dataset.arm) { clearTimeout(bDel._timer); await deletePlanet(p); return; }
@@ -2220,20 +2370,20 @@ function planetRow(p) {
   });
   actions.append(
     button('载入', 'btn small', () => { closePlanets(); restoreFromCloud(p); }),
+    button(p.isPublic ? '设为私密' : '公开', 'btn small', () => setPublic(p, !p.isPublic)),
     button(p.shared ? '取消分享' : '分享', 'btn small', () => setShared(p, !p.shared)),
     bDel);
   li.append(top, el('p', 'sentence', '「' + p.sentence + '」'), actions);
-  if (p.shared) {
-    const url = shareUrl(p.shareToken);
-    li.append(button('复制链接', 'btn small', async () => setPlanetsMsg((await copyText(url)) ? '链接已复制。' : '请手动复制：' + url, false)), el('span', 'share-link', url));
-  }
+  const linkRow = (label, url) => li.append(button(label, 'btn small', async () => setPlanetsMsg((await copyText(url)) ? '链接已复制。' : '请手动复制：' + url, false)), el('span', 'share-link', url));
+  if (p.isPublic) linkRow('复制公开链接', publicUrl(p.publicToken));
+  if (p.shared) linkRow('复制分享链接', shareUrl(p.shareToken));
   return li;
 }
 async function setShared(p, shared) {
   try {
     const data = await api('POST', `/api/planets/${p.id}/share`, { shared });
     replacePlanet(data.planet);
-    renderPlanetList(); updateShareButton();
+    renderPlanetList(); updatePlanetButtons();
     setPlanetsMsg(shared ? '已开启分享：拿到链接的人可以只读查看这颗星球。' : '已取消分享，链接已失效。', false);
   } catch (e) {
     setPlanetsMsg(e.message, true);
@@ -2245,20 +2395,21 @@ async function deletePlanet(p) {
     await api('DELETE', `/api/planets/${p.id}`);
     cloud.planets = cloud.planets.filter((x) => x.id !== p.id);
     if (cloud.currentId === p.id) { cloud.currentId = null; cloud.currentKey = ''; }
-    renderPlanetList(); renderAccount(); updateShareButton();
+    renderPlanetList(); renderAccount(); updatePlanetButtons();
     setPlanetsMsg(`已删除「${p.name}」。`, false);
   } catch (e) { setPlanetsMsg(e.message, true); }
 }
 
-/* ---- 别人分享的星球：只读 ---- */
-async function initShared(token) {
+/* ---- 别人分享或公开的星球：只读 ---- */
+async function initReadonly(url, label) {
   cloud.shared = true;
   app.classList.add('is-shared');
   sharedBar.hidden = false;
-  sharedText.textContent = '正在打开分享的星球…';
+  nameInput.readOnly = true;          // 只读页面里改名只影响自己屏幕，不会保存
+  sharedText.textContent = '正在打开星球…';
   try {
-    const p = (await api('GET', '/api/shared/' + encodeURIComponent(token))).planet;
-    sharedText.textContent = `「${p.owner}」分享的星球 · 只读`;
+    const p = (await api('GET', url)).planet;
+    sharedText.textContent = label(p);
     setSliders(p.time, p.chaos);
     await generate({ text: p.sentence, variant: p.variant, restore: { name: p.name, nameEdited: true } });
     setStatus('可以拖动旋转、点选生命、调节滑杆；这些改动只留在你的屏幕上。');
@@ -2267,6 +2418,61 @@ async function initShared(token) {
     app.classList.remove('has-planet'); app.classList.add('is-intro');
     sharedText.textContent = e.message;
   }
+}
+const initShared = (token) => initReadonly('/api/shared/' + encodeURIComponent(token), (p) => `「${p.owner}」分享的星球 · 只读`);
+const initPublic = (token) => initReadonly('/api/public/planets/' + encodeURIComponent(token), (p) => `「${p.owner}」公开的星球 · 只读`);
+
+/* ---- 探索页：展示所有公开的星球 ---- */
+function initExplore() {
+  exploreEl.hidden = false;
+  app.hidden = true;
+  document.title = '公开的星球 · 一句话长成一颗星球';
+  loadExplore(1);
+}
+async function loadExplore(page) {
+  const ex = cloud.explore;
+  if (ex.loading) return;
+  ex.loading = true;
+  if (page === 1) { exploreList.replaceChildren(); btnMore.hidden = true; exploreCount.textContent = ''; }
+  exploreMsg.textContent = '正在加载…'; exploreMsg.dataset.kind = 'info';
+  try {
+    const data = await api('GET', '/api/public/planets?page=' + page);
+    if (page === 1 && !data.planets.length) {
+      const li = el('li', 'explore-empty', '还没有人公开星球。生成一颗，在“改变它”里点“公开星球”，它就会出现在这里。');
+      const a = el('a', '', '去生成一颗');
+      a.href = '/';
+      li.append(document.createElement('br'), a);
+      exploreList.append(li);
+    } else {
+      for (const p of data.planets) exploreList.append(exploreCard(p));
+    }
+    ex.page = page; ex.total = data.total; ex.shown = (page - 1) * data.per + data.planets.length;
+    btnMore.hidden = !data.hasMore;
+    exploreCount.textContent = data.total ? `已显示 ${ex.shown} / 共 ${data.total} 颗` : '';
+    exploreMsg.textContent = '';
+  } catch (e) {
+    exploreMsg.textContent = '读取公开星球失败：' + e.message; exploreMsg.dataset.kind = 'err';
+  } finally { ex.loading = false; }
+}
+function exploreCard(p) {
+  const url = publicUrl(p.token);
+  const li = el('li', 'planet-card');
+  const thumb = el('a', 'card-thumb');
+  thumb.href = url;
+  if (p.thumb) {
+    const img = el('img');
+    img.src = p.thumb; img.alt = `「${p.name}」的预览图`; img.width = 160; img.height = 160; img.loading = 'lazy';
+    thumb.append(img);
+  } else thumb.append(el('span', 'thumb-empty', '暂无预览'));
+  li.append(thumb, el('h3', '', p.name), el('p', 'card-sentence', '「' + p.sentence + '」'));
+  let traits = [];
+  try { traits = makeRecipe(analyzeText(p.sentence), p.variant).traits.slice(0, 3); } catch (e) { traits = []; }
+  if (traits.length) { const ul = el('ul', 'card-tags'); for (const t of traits) ul.append(el('li', '', t)); li.append(ul); }
+  li.append(el('p', 'card-owner', '由 ' + p.owner + ' 创建'));
+  const go = el('a', 'btn small', '进入星球');
+  go.href = url;
+  li.append(go);
+  return li;
 }
 
 /* ---- 本机存储（未登录时使用） ---- */
@@ -2355,6 +2561,8 @@ function bindEvents() {
   btnReimagine.addEventListener('click', onReimagine);
   btnSave.addEventListener('click', onSave);
   btnShare.addEventListener('click', shareCurrent);
+  btnPublic.addEventListener('click', publishCurrent);
+  btnMore.addEventListener('click', () => loadExplore(cloud.explore.page + 1));
   btnExport.addEventListener('click', exportPNG);
   authForm.addEventListener('submit', submitAuth);
   authSwitch.addEventListener('click', () => openAuth(authMode === 'login' ? 'register' : 'login'));
@@ -2407,6 +2615,7 @@ function init() {
   syncPhase();
   applyBackdropCSS(backdropSpec());
   renderAccount();
+  exploreEntry.hidden = !cloud.enabled;
   storageOK = storageUsable();
   if (!storageOK) {
     storageNote.hidden = false;
@@ -2417,13 +2626,17 @@ function init() {
 /** 启动后：先看是不是分享页、是否已登录，再决定恢复哪颗星球 */
 async function start() {
   invalidate();
+  const path = location.pathname;
+  if (cloud.enabled && /^\/explore\/?$/.test(path)) return initExplore();
+  const publicToken = cloud.enabled ? (path.match(/^\/p\/([A-Za-z0-9_-]{16,64})\/?$/) || [])[1] : null;
+  const shareToken = cloud.enabled ? (path.match(/^\/s\/([A-Za-z0-9_-]{16,64})\/?$/) || [])[1] : null;
   const saved = storageOK ? loadSaved() : null;
-  const shareToken = cloud.enabled ? (location.pathname.match(/^\/s\/([A-Za-z0-9_-]{16,64})\/?$/) || [])[1] : null;
   if (cloud.enabled) {
     try { cloud.user = (await api('GET', '/api/me')).user; }
     catch (e) { cloud.offline = true; }
     renderAccount();
   }
+  if (publicToken) return initPublic(publicToken);
   if (shareToken) return initShared(shareToken);
   if (cloud.user) {
     try { await loadPlanetList(); } catch (e) { setStatus('读取星球列表失败：' + e.message); }

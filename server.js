@@ -14,8 +14,10 @@
  *
  * 数据与权限：
  *   - 每颗星球都挂在所属用户名下，所有读写都带 user_id 条件，别的用户查不到也改不了。
- *   - 星球默认私密；只有主人主动开启分享后，才会生成一个猜不到的链接，拿到链接的人只能只读查看。
+ *   - 星球默认私密。“分享”会生成一个猜不到的链接，拿到链接的人只能只读查看；
+ *     “公开”则会把星球放到探索页（/explore），任何人都能只读查看。两者都由主人随时撤回。
  *   - 密码只保存 scrypt 哈希，登录状态用 HttpOnly Cookie，数据库里只存会话令牌的哈希。
+ *   - 数据库结构变化只通过“补列”的方式迁移，不会重建表或清空数据。
  */
 const http = require('node:http');
 const crypto = require('node:crypto');
@@ -41,8 +43,10 @@ const INDEX_FILE = path.join(__dirname, 'index.html');
 
 const SESSION_COOKIE = 'sid';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-const MAX_BODY = 16 * 1024;
+const MAX_BODY = 96 * 1024;
 const MAX_PLANETS = 20;
+const PUBLIC_PER_PAGE = 12;
+const MAX_THUMB = 40000;          // 预览图（data URL）的最大字符数
 const LIMITS = { userMin: 3, userMax: 20, passMin: 8, passMax: 128, nameMax: 24, sentenceMax: 60, variantMax: 9999 };
 const SCRYPT = { N: 16384, r: 8, p: 1 };
 const USERNAME_RE = /^[\p{L}\p{N}_-]+$/u;
@@ -78,10 +82,24 @@ db.exec(`
     time        REAL NOT NULL,
     chaos       REAL NOT NULL,
     share_token TEXT UNIQUE,
+    is_public   INTEGER NOT NULL DEFAULT 0,
+    public_token TEXT,
+    published_at INTEGER,
+    thumb       TEXT,
     created_at  INTEGER NOT NULL,
     updated_at  INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_planets_user ON planets(user_id, updated_at DESC);
+`);
+// 安全迁移：只给已有的表补上新列，绝不重建表、不清空数据。已有的星球一律保持私密。
+const planetColumns = new Set(db.prepare('PRAGMA table_info(planets)').all().map((c) => c.name));
+if (!planetColumns.has('is_public')) db.exec('ALTER TABLE planets ADD COLUMN is_public INTEGER NOT NULL DEFAULT 0');
+if (!planetColumns.has('public_token')) db.exec('ALTER TABLE planets ADD COLUMN public_token TEXT');
+if (!planetColumns.has('published_at')) db.exec('ALTER TABLE planets ADD COLUMN published_at INTEGER');
+if (!planetColumns.has('thumb')) db.exec('ALTER TABLE planets ADD COLUMN thumb TEXT');
+db.exec(`
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_planets_public_token ON planets(public_token) WHERE public_token IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS idx_planets_public ON planets(is_public, published_at DESC);
 `);
 const stmt = {
   userByKey: db.prepare('SELECT id, username, password_hash FROM users WHERE username_key = ?'),
@@ -90,14 +108,24 @@ const stmt = {
   sessionUser: db.prepare(`SELECT u.id, u.username FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?`),
   deleteSession: db.prepare('DELETE FROM sessions WHERE token_hash = ?'),
   purgeSessions: db.prepare('DELETE FROM sessions WHERE expires_at <= ?'),
-  listPlanets: db.prepare('SELECT id, name, sentence, variant, time, chaos, share_token, updated_at FROM planets WHERE user_id = ? ORDER BY updated_at DESC, id DESC'),
+  listPlanets: db.prepare(`SELECT id, name, sentence, variant, time, chaos, share_token, is_public, public_token, (thumb IS NOT NULL) AS has_thumb, updated_at
+    FROM planets WHERE user_id = ? ORDER BY updated_at DESC, id DESC`),
+  planetById: db.prepare(`SELECT id, name, sentence, variant, time, chaos, share_token, is_public, public_token, (thumb IS NOT NULL) AS has_thumb, updated_at
+    FROM planets WHERE id = ? AND user_id = ?`),
   countPlanets: db.prepare('SELECT COUNT(*) AS n FROM planets WHERE user_id = ?'),
-  insertPlanet: db.prepare('INSERT INTO planets (user_id, name, sentence, variant, time, chaos, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
-  updatePlanet: db.prepare('UPDATE planets SET name = ?, sentence = ?, variant = ?, time = ?, chaos = ?, updated_at = ? WHERE id = ? AND user_id = ?'),
+  insertPlanet: db.prepare('INSERT INTO planets (user_id, name, sentence, variant, time, chaos, thumb, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+  updatePlanet: db.prepare('UPDATE planets SET name = ?, sentence = ?, variant = ?, time = ?, chaos = ?, thumb = COALESCE(?, thumb), updated_at = ? WHERE id = ? AND user_id = ?'),
   deletePlanet: db.prepare('DELETE FROM planets WHERE id = ? AND user_id = ?'),
   sharePlanet: db.prepare('UPDATE planets SET share_token = ? WHERE id = ? AND user_id = ?'),
+  publicPlanet: db.prepare('UPDATE planets SET is_public = ?, public_token = ?, published_at = ? WHERE id = ? AND user_id = ?'),
   sharedPlanet: db.prepare(`SELECT p.name, p.sentence, p.variant, p.time, p.chaos, u.username AS owner
     FROM planets p JOIN users u ON u.id = p.user_id WHERE p.share_token = ?`),
+  // 公开列表与详情：只读 is_public = 1 的星球，且只取展示需要的字段
+  publicList: db.prepare(`SELECT p.public_token, p.name, p.sentence, p.variant, p.time, p.chaos, p.thumb, p.published_at, u.username AS owner
+    FROM planets p JOIN users u ON u.id = p.user_id WHERE p.is_public = 1 ORDER BY p.published_at DESC, p.id DESC LIMIT ? OFFSET ?`),
+  publicCount: db.prepare('SELECT COUNT(*) AS n FROM planets WHERE is_public = 1'),
+  publicDetail: db.prepare(`SELECT p.public_token, p.name, p.sentence, p.variant, p.time, p.chaos, p.published_at, u.username AS owner
+    FROM planets p JOIN users u ON u.id = p.user_id WHERE p.is_public = 1 AND p.public_token = ?`),
 };
 
 /* ---------- 小工具 ---------- */
@@ -237,11 +265,26 @@ function cleanPlanet(body) {
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : null);
   const time = num(body.time), chaos = num(body.chaos);
   if (time === null || chaos === null) throw httpError(400, '星球参数无效。');
-  return { name, sentence: cleanSentence(body.sentence), variant, time, chaos };
+  // 预览图是可选的：只接受体积很小的 JPEG data URL，其他内容一律拒绝
+  let thumb = null;
+  if (body.thumb !== undefined && body.thumb !== null) {
+    if (typeof body.thumb !== 'string' || body.thumb.length > MAX_THUMB || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(body.thumb)) {
+      throw httpError(400, '预览图格式不对或太大。');
+    }
+    thumb = body.thumb;
+  }
+  return { name, sentence: cleanSentence(body.sentence), variant, time, chaos, thumb };
 }
 const toPlanet = (row) => ({
   id: Number(row.id), name: row.name, sentence: row.sentence, variant: Number(row.variant), time: Number(row.time), chaos: Number(row.chaos),
-  shared: !!row.share_token, shareToken: row.share_token || null, updatedAt: Number(row.updated_at),
+  shared: !!row.share_token, shareToken: row.share_token || null,
+  isPublic: !!row.is_public, publicToken: row.public_token || null, hasThumb: !!row.has_thumb,
+  updatedAt: Number(row.updated_at),
+});
+/** 对外公开的数据：只有展示需要的字段，不含用户 ID、内部编号、分享令牌等 */
+const toPublic = (row) => ({
+  token: row.public_token, name: row.name, sentence: row.sentence, variant: Number(row.variant), time: Number(row.time), chaos: Number(row.chaos),
+  owner: row.owner, thumb: row.thumb || null, publishedAt: Number(row.published_at),
 });
 
 /* ---------- 会话 ---------- */
@@ -292,7 +335,7 @@ function serveIndex(req, res) {
 }
 
 /* ---------- 接口 ---------- */
-async function handleApi(req, res, pathname) {
+async function handleApi(req, res, url, pathname) {
   const method = req.method, parts = pathname.split('/').filter(Boolean);   // ['api', ...]
   if (method !== 'GET' && method !== 'HEAD') assertSameOrigin(req);
   const isGet = method === 'GET' || method === 'HEAD';
@@ -345,17 +388,16 @@ async function handleApi(req, res, pathname) {
       const data = cleanPlanet(await readJson(req));
       if (Number(stmt.countPlanets.get(user.id).n) >= MAX_PLANETS) throw httpError(400, `每个账号最多保存 ${MAX_PLANETS} 颗星球，请先删除几颗。`);
       const t = now();
-      const id = Number(stmt.insertPlanet.run(user.id, data.name, data.sentence, data.variant, data.time, data.chaos, t, t).lastInsertRowid);
-      return sendJson(res, 201, { planet: toPlanet({ id, ...data, share_token: null, updated_at: t }) });
+      const id = Number(stmt.insertPlanet.run(user.id, data.name, data.sentence, data.variant, data.time, data.chaos, data.thumb, t, t).lastInsertRowid);
+      return sendJson(res, 201, { planet: toPlanet({ id, ...data, share_token: null, is_public: 0, public_token: null, has_thumb: !!data.thumb, updated_at: t }) });
     }
     if (parts.length === 3 && /^\d{1,12}$/.test(parts[2])) {
       const user = requireUser(req), id = Number(parts[2]);
       if (method === 'PUT') {
         rateLimit('write:' + user.id, 120, 60 * 1000);
         const data = cleanPlanet(await readJson(req));
-        if (stmt.updatePlanet.run(data.name, data.sentence, data.variant, data.time, data.chaos, now(), id, user.id).changes === 0) throw httpError(404, '没有这颗星球，或者它不属于你。');
-        const row = stmt.listPlanets.all(user.id).find((p) => Number(p.id) === id);
-        return sendJson(res, 200, { planet: toPlanet(row) });
+        if (stmt.updatePlanet.run(data.name, data.sentence, data.variant, data.time, data.chaos, data.thumb, now(), id, user.id).changes === 0) throw httpError(404, '没有这颗星球，或者它不属于你。');
+        return sendJson(res, 200, { planet: toPlanet(stmt.planetById.get(id, user.id)) });
       }
       if (method === 'DELETE') {
         rateLimit('write:' + user.id, 120, 60 * 1000);
@@ -371,8 +413,33 @@ async function handleApi(req, res, pathname) {
       // 每次开启都换一个全新的链接：取消分享后，旧的链接就作废了
       const token = body.shared ? crypto.randomBytes(16).toString('base64url') : null;
       if (stmt.sharePlanet.run(token, id, user.id).changes === 0) throw httpError(404, '没有这颗星球，或者它不属于你。');
-      const row = stmt.listPlanets.all(user.id).find((p) => Number(p.id) === id);
-      return sendJson(res, 200, { planet: toPlanet(row) });
+      return sendJson(res, 200, { planet: toPlanet(stmt.planetById.get(id, user.id)) });
+    }
+    if (parts.length === 4 && parts[3] === 'public' && /^\d{1,12}$/.test(parts[2]) && method === 'POST') {
+      const user = requireUser(req), id = Number(parts[2]);
+      rateLimit('write:' + user.id, 120, 60 * 1000);
+      const body = await readJson(req);
+      if (typeof body.public !== 'boolean') throw httpError(400, '请说明是公开还是设为私密。');
+      // 公开时生成一个猜不到的地址；设为私密时立刻清掉它，公开主页和公开接口都查不到这颗星球
+      const token = body.public ? crypto.randomBytes(16).toString('base64url') : null;
+      if (stmt.publicPlanet.run(body.public ? 1 : 0, token, body.public ? now() : null, id, user.id).changes === 0) throw httpError(404, '没有这颗星球，或者它不属于你。');
+      return sendJson(res, 200, { planet: toPlanet(stmt.planetById.get(id, user.id)) });
+    }
+  }
+
+  // 公开主页：不需要登录，只返回主人主动公开的星球
+  if (parts[1] === 'public' && parts[2] === 'planets') {
+    rateLimit('pub:' + clientIp(req), 120, 60 * 1000);
+    if (parts.length === 3 && isGet) {
+      const page = Math.min(10000, Math.max(1, Math.floor(Number(url.searchParams.get('page')) || 1)));
+      const total = Number(stmt.publicCount.get().n);
+      const rows = stmt.publicList.all(PUBLIC_PER_PAGE, (page - 1) * PUBLIC_PER_PAGE);
+      return sendJson(res, 200, { planets: rows.map(toPublic), page, per: PUBLIC_PER_PAGE, total, hasMore: page * PUBLIC_PER_PAGE < total });
+    }
+    if (parts.length === 4 && isGet && SHARE_RE.test(parts[3])) {
+      const row = stmt.publicDetail.get(parts[3]);
+      if (!row) throw httpError(404, '这颗星球没有公开，或者已经设为私密。');
+      return sendJson(res, 200, { planet: toPublic(row) });
     }
   }
 
@@ -389,10 +456,10 @@ async function handle(req, res) {
   let pathname;
   try { pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname); }
   catch (e) { return sendJson(res, 400, { error: '请求地址无效。' }); }
-  if (pathname.startsWith('/api/')) return handleApi(req, res, pathname);
+  if (pathname.startsWith('/api/')) return handleApi(req, res, new URL(req.url, 'http://localhost'), pathname);
   if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: '不支持的请求方式。' });
-  // 只对外提供这一个页面；其余文件（源码、数据库、配置）一律不暴露
-  if (pathname === '/' || pathname === '/index.html' || /^\/s\/[A-Za-z0-9_-]{16,64}\/?$/.test(pathname)) return serveIndex(req, res);
+  // 只对外提供这一个页面（主页、探索页、分享页、公开页都是它）；其余文件（源码、数据库、配置）一律不暴露
+  if (pathname === '/' || pathname === '/index.html' || pathname === '/explore' || /^\/(s|p)\/[A-Za-z0-9_-]{16,64}\/?$/.test(pathname)) return serveIndex(req, res);
   if (pathname === '/favicon.ico') { res.writeHead(204, securityHeaders()); return res.end(); }
   return sendJson(res, 404, { error: '没有这个页面。' });
 }
