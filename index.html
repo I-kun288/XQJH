@@ -1,0 +1,2443 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="写下一句话，生成一颗只属于这句话的幻想星球。全部在本机完成，不上传任何内容。">
+<title>一句话长成一颗星球</title>
+<style>
+/* ---------- 基础 ---------- */
+:root{
+  --bg:#04050d;
+  --ink:#eef1ff;
+  --ink-2:#bcc4e8;
+  --ink-3:#929bc6;
+  --line:rgba(170,185,255,.18);
+  --line-2:rgba(170,185,255,.38);
+  --panel:rgba(9,12,28,.68);
+  --accent:#aab8ff;
+  --accent-2:#d9c8ff;
+  --focus:#ffe6a3;
+  --danger:#ffb9ad;
+  --radius:18px;
+  --sans:"PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC","Source Han Sans SC",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --serif:"Songti SC","STSong","Noto Serif CJK SC","Source Han Serif SC","SimSun",Georgia,serif;
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{
+  background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:15px;line-height:1.6;
+  overflow:hidden;overscroll-behavior:none;-webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent;
+}
+h1,h2,h3,h4,p,ul{margin:0;padding:0}
+ul{list-style:none}
+button,input{font:inherit;color:inherit}
+[hidden]{display:none!important}
+.sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
+:focus-visible{outline:2px solid var(--focus);outline-offset:3px;border-radius:8px}
+
+/* ---------- 深空背景（CSS 渐变，画布只画会动的东西） ---------- */
+#backdrop{position:fixed;inset:0;z-index:0;overflow:hidden;
+  background:radial-gradient(120% 90% at 50% 42%,#0d1230 0%,#070a1c 42%,#03040b 100%)}
+#backdrop i{position:absolute;border-radius:50%;opacity:0;transition:opacity 1.2s ease;pointer-events:none}
+#sky{position:fixed;inset:0;width:100%;height:100%;display:block;z-index:1}
+#vignette{position:fixed;inset:0;z-index:2;pointer-events:none;
+  background:radial-gradient(125% 105% at 50% 48%,transparent 52%,rgba(1,2,8,.6) 100%)}
+#markers{position:fixed;inset:0;z-index:4;pointer-events:none;overflow:hidden}
+.marker{position:absolute;left:0;top:0;width:40px;height:40px;margin:-20px 0 0 -20px;padding:0;
+  border:0;border-radius:50%;background:transparent;cursor:pointer;pointer-events:auto}
+.marker[hidden]{display:none}
+
+/* ---------- 布局 ---------- */
+#app{position:fixed;inset:0;z-index:3;display:grid;gap:10px;pointer-events:none;
+  padding:max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));
+  grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);grid-template-areas:"top" "stage"}
+#app>*{pointer-events:auto;min-width:0;min-height:0}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+  -webkit-backdrop-filter:blur(14px) saturate(130%);backdrop-filter:blur(14px) saturate(130%);
+  box-shadow:0 24px 60px -32px rgba(0,0,0,.9),inset 0 1px 0 rgba(255,255,255,.06)}
+
+/* 初始：深空 + 输入入口 */
+#app.is-intro #composer{grid-area:stage;align-self:center;justify-self:center;width:min(100%,620px);
+  padding:26px 20px 22px;display:flex;flex-direction:column;gap:14px}
+#app.is-intro #panel{display:none}
+#app.is-intro #stage{pointer-events:none}
+
+/* 生成后：星球在上，信息与控制在下（窄屏） */
+#app.has-planet{grid-template-rows:auto minmax(180px,1fr) minmax(0,.95fr);grid-template-areas:"top" "stage" "panel"}
+#app.has-planet #composer{grid-area:top;position:relative;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+#app.has-planet #panel{grid-area:panel;display:flex;flex-direction:column;gap:10px;overflow-y:auto;overscroll-behavior:contain;padding:2px;margin:-2px}
+#app.has-planet #info,#app.has-planet #controls,#app.has-planet #life{overflow:visible;flex:none}
+#app.has-planet .hero,#app.has-planet .hero-sub,#app.has-planet .examples{display:none}
+#app.has-planet .brand{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#app.has-planet #form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 8px;align-items:center}
+#app.has-planet #form .field-label{grid-column:1/-1}
+#app.has-planet #sentence{height:44px}
+#app.has-planet #btnGenerate{height:44px;padding:0 14px}
+#app.has-planet .help{grid-column:1/-1;margin:0}
+#app.has-planet .privacy{display:none}
+
+#stage{grid-area:stage;position:relative;cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none}
+#stage.dragging{cursor:grabbing}
+.stage-hint{position:absolute;left:50%;bottom:4px;transform:translateX(-50%);font-size:12px;color:var(--ink-3);
+  white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .6s}
+#app.has-planet .stage-hint{opacity:.9}
+
+/* ---------- 输入区 ---------- */
+.brand{font-family:var(--serif);font-size:15px;font-weight:600;letter-spacing:.18em;color:var(--ink-2);display:flex;align-items:center;gap:10px}
+.brand::before{content:"";flex:none;width:14px;height:14px;border-radius:50%;
+  background:radial-gradient(circle at 35% 35%,#fff,#aab8ff 45%,#3b3f8f 100%);box-shadow:0 0 12px rgba(170,184,255,.7)}
+.hero{font-family:var(--serif);font-size:clamp(30px,7vw,50px);line-height:1.2;letter-spacing:.04em;font-weight:600;color:#f4f6ff}
+.hero-sub{color:var(--ink-2);font-size:16px}
+#form{display:flex;flex-direction:column;gap:8px}
+.field-label{display:block;font-size:13px;color:var(--ink-2);letter-spacing:.06em}
+.input-row{display:flex;gap:10px;align-items:stretch}
+#sentence{flex:1;min-width:0;height:52px;padding:0 16px;border-radius:14px;border:1px solid var(--line-2);
+  background:rgba(3,5,16,.6);font-size:17px;transition:border-color .2s,box-shadow .2s}
+#sentence::placeholder{color:#7f88b3}
+#sentence:focus-visible{border-color:var(--accent);box-shadow:0 0 0 3px rgba(170,184,255,.28)}
+.help{font-size:12.5px;color:var(--ink-3);display:flex;gap:14px;flex-wrap:wrap}
+#counter{font-variant-numeric:tabular-nums}
+.msg{font-size:13.5px;color:var(--ink-2);min-height:1.5em}
+.msg:empty{min-height:0}
+.msg[data-kind="err"]{color:var(--danger)}
+.examples{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px;color:var(--ink-3)}
+.chip{min-height:36px;padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.04);
+  color:var(--ink-2);font-size:13px;cursor:pointer;text-align:left}
+.chip:hover{background:rgba(255,255,255,.1);color:var(--ink)}
+
+/* ---------- 账号入口、弹窗、我的星球 ---------- */
+.composer-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;min-width:0}
+#app.has-planet .composer-head{order:5;margin-left:auto}
+.account{display:flex;align-items:center;gap:8px;min-width:0;flex:none;margin-left:auto}
+.account-name{max-width:12ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:var(--ink-2)}
+.account-note{font-size:12px;color:var(--ink-3)}
+.btn.small{min-height:36px;padding:0 12px;font-size:13px;border-radius:10px}
+dialog.dialog{width:min(92vw,430px);max-height:88vh;margin:auto;padding:22px;border:1px solid var(--line-2);border-radius:18px;
+  background:rgba(12,15,34,.97);color:var(--ink);box-shadow:0 30px 80px -20px rgba(0,0,0,.9)}
+dialog.dialog.wide{width:min(94vw,560px)}
+dialog.dialog::backdrop{background:rgba(2,3,10,.62)}
+.dialog h2{font-family:var(--serif);font-size:22px;font-weight:600;margin-bottom:6px}
+.dialog-note{font-size:13px;color:var(--ink-3);margin-bottom:14px}
+.dialog .field-label{margin-top:12px}
+.dialog input{display:block;width:100%;height:46px;margin-top:6px;padding:0 14px;border-radius:12px;border:1px solid var(--line-2);background:rgba(3,5,16,.6);font-size:16px}
+.dialog .msg{margin-top:12px}
+.dialog-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+.dialog-actions .btn{flex:1 1 auto}
+.dialog-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.planet-list{display:flex;flex-direction:column;gap:10px;margin:0;padding:0}
+.planet-row{padding:12px;border-radius:14px;border:1px solid var(--line);background:rgba(3,5,16,.45)}
+.planet-row.is-current{border-color:var(--accent)}
+.planet-row .row-top{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.planet-row h3{font-family:var(--serif);font-size:18px;font-weight:600}
+.planet-row .badge{font-size:12px;color:var(--ink-3);white-space:nowrap}
+.planet-row .sentence{font-size:13px;color:var(--ink-2);overflow-wrap:anywhere}
+.planet-row .row-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.planet-row .share-link{display:block;margin-top:8px;font-size:12px;color:var(--ink-2);overflow-wrap:anywhere}
+.planet-empty{font-size:13px;color:var(--ink-3);padding:6px 2px}
+.status .share-url{display:block;margin:6px 0;color:var(--accent);overflow-wrap:anywhere}
+.shared-bar{display:flex;align-items:center;flex-wrap:wrap;gap:10px 12px;font-size:14px;color:var(--ink-2)}
+#app.is-shared #form,#app.is-shared .examples,#app.is-shared .hero,#app.is-shared .hero-sub,
+#app.is-shared #btnSave,#app.is-shared #btnShare,#app.is-shared #btnReimagine,#app.is-shared #btnClear{display:none}
+
+/* ---------- 按钮与滑杆 ---------- */
+.btn{min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--line-2);background:rgba(255,255,255,.05);
+  font-size:14px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap;
+  transition:background .2s,border-color .2s,transform .15s}
+.btn:hover{background:rgba(255,255,255,.11);border-color:rgba(200,210,255,.65)}
+.btn:active{transform:translateY(1px)}
+.btn.primary{background:linear-gradient(180deg,#e3e8ff,#b4c0ff);color:#0b0e22;border-color:transparent;font-weight:600}
+.btn.primary:hover{background:linear-gradient(180deg,#f1f4ff,#c3ccff)}
+.btn.danger{border-color:rgba(255,185,173,.7);color:#ffe1db}
+.btn.danger:hover{background:rgba(255,140,120,.16)}
+.btn:disabled{opacity:.5;cursor:not-allowed;transform:none}
+#btnGenerate{height:52px;padding:0 22px;font-size:16px;flex:none}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:32px;margin:0;background:transparent;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;
+  background:linear-gradient(90deg,var(--accent) 0,var(--accent-2) var(--fill,50%),rgba(255,255,255,.16) var(--fill,50%))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:22px;height:22px;margin-top:-8px;border-radius:50%;
+  background:#f6f7ff;border:2px solid #0a0d20;box-shadow:0 0 0 1px rgba(190,200,255,.9),0 0 14px rgba(170,184,255,.5)}
+input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:rgba(255,255,255,.16)}
+input[type=range]::-moz-range-progress{height:6px;border-radius:3px;background:var(--accent)}
+input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:#f6f7ff;border:2px solid #0a0d20;
+  box-shadow:0 0 0 1px rgba(190,200,255,.9),0 0 14px rgba(170,184,255,.5)}
+
+/* ---------- 信息与控制面板 ---------- */
+#info,#controls,#life{padding:18px}
+#info h2,#controls h2,#life h2{font-size:13px;font-weight:600;letter-spacing:.16em;color:var(--ink-3);margin-bottom:12px}
+#planetName{display:block;width:100%;margin-top:4px;padding:4px 2px;background:transparent;border:0;border-bottom:1px dashed var(--line-2);
+  font-family:var(--serif);font-size:24px;font-weight:600;letter-spacing:.06em}
+#planetName:focus-visible{border-bottom-color:var(--focus);background:rgba(255,255,255,.06)}
+.origin{margin-top:12px;color:var(--ink-2);font-size:14px}
+.origin q{color:var(--ink);quotes:"「" "」"}
+.traits{margin-top:14px;display:flex;flex-wrap:wrap;gap:8px}
+.traits li{padding:4px 10px;border-radius:999px;border:1px solid var(--line-2);background:rgba(170,184,255,.09);font-size:13px}
+.why{margin-top:10px;font-size:12.5px;color:var(--ink-3)}
+.life-list{display:flex;flex-direction:column;gap:6px}
+.life-btn{width:100%;min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 12px;
+  border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.03);font-size:14px;cursor:pointer;text-align:left}
+.life-btn:hover{background:rgba(255,255,255,.09)}
+.life-btn[aria-pressed="true"]{border-color:var(--accent);background:rgba(170,184,255,.17)}
+.life-meta{color:var(--ink-3);font-size:12px;text-align:right}
+.life-card{margin-bottom:10px;padding:12px 14px;border-radius:14px;border:1px solid var(--line);background:rgba(3,5,16,.5)}
+.life-card h4{font-family:var(--serif);font-size:18px;margin-bottom:4px}
+.life-card p{color:var(--ink-2);font-size:14px}
+.life-card .hint{color:var(--ink-3);font-size:13px}
+.life-card .link{margin-top:8px;color:var(--ink);font-size:13px}
+.life-card mark{background:rgba(170,184,255,.24);color:var(--ink);padding:1px 6px;border-radius:6px}
+details.rules{margin-top:16px;border-top:1px solid var(--line);padding-top:10px}
+details.rules summary{cursor:pointer;font-size:13px;color:var(--ink-2);list-style:none;display:flex;align-items:center;gap:8px;min-height:36px}
+details.rules summary::-webkit-details-marker{display:none}
+details.rules summary::before{content:"+";display:inline-grid;place-items:center;width:18px;height:18px;flex:none;
+  border:1px solid var(--line-2);border-radius:6px;font-size:13px;line-height:1}
+details.rules[open] summary::before{content:"–"}
+.rules ul{margin:8px 0 0;padding-left:18px;list-style:disc;color:var(--ink-2);font-size:13px}
+.rules li{margin:4px 0}
+.rules .note,.note-line{margin-top:10px;font-size:12.5px;color:var(--ink-3)}
+.slider{margin-bottom:16px}
+.slider-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:4px}
+.slider-head label{font-size:14px;font-weight:600}
+.slider-head output{font-size:13px;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.ticks{display:flex;justify-content:space-between;font-size:12px;color:var(--ink-3);margin-top:2px}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}
+.actions .btn{width:100%}
+.btn.wide{grid-column:1/-1}
+.confirm{margin-top:12px;padding:12px;border-radius:12px;border:1px solid rgba(255,185,173,.55);background:rgba(60,22,22,.4)}
+.confirm p{font-size:13.5px;color:#ffe6e1}
+.confirm-actions{display:flex;gap:10px;margin-top:10px}
+.status{margin-top:12px;min-height:1.5em;font-size:13px;color:var(--ink-2)}
+#app.is-busy #btnGenerate,#app.is-busy #btnReimagine{cursor:progress}
+#app.is-busy #panel,#app.is-busy #panel>*{opacity:0;pointer-events:none;transition:opacity .25s}
+
+/* ---------- 宽屏：三栏 ---------- */
+@media (min-width:901px){
+  #app{gap:16px;padding:18px}
+  #app.is-intro #composer{padding:38px 38px 30px;gap:16px}
+  #app.has-planet{grid-template-columns:minmax(260px,300px) minmax(0,1fr) minmax(260px,300px);
+    grid-template-rows:auto auto minmax(0,1fr);grid-template-areas:"top top top" "info stage controls" "life stage controls"}
+  #app.has-planet #composer{flex-direction:row;align-items:center;gap:18px;padding:10px 18px}
+  #app.has-planet #panel{display:contents}
+  #app.has-planet #info{grid-area:info}
+  #app.has-planet #life,#app.has-planet #controls{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:rgba(170,185,255,.3) transparent}
+  #app.has-planet #life{grid-area:life}
+  #app.has-planet #controls{grid-area:controls;grid-row:2 / span 2}
+  #app.has-planet #form{flex:1;flex-direction:row;align-items:center;gap:12px;min-width:0}
+  #app.has-planet #form .field-label{white-space:nowrap}
+  #app.has-planet .input-row{flex:1;min-width:0}
+  #app.has-planet #sentence{height:44px;font-size:16px}
+  #app.has-planet #btnGenerate{height:44px}
+  #app.has-planet .help{margin:0;white-space:nowrap}
+  #app.has-planet #formMsg{position:absolute;left:18px;top:calc(100% + 6px);z-index:5;margin:0;padding:6px 12px;max-width:calc(100% - 36px);
+    border-radius:10px;background:rgba(9,12,28,.94);border:1px solid var(--line)}
+  #app.has-planet #formMsg:empty{display:none}
+}
+/* ---------- 横屏矮屏：左星球右面板 ---------- */
+@media (max-height:520px) and (orientation:landscape){
+  #app.has-planet{grid-template-columns:minmax(0,1fr) minmax(240px,340px);grid-template-rows:auto minmax(0,1fr);grid-template-areas:"top top" "stage panel"}
+}
+@media (prefers-reduced-transparency:reduce){
+  .panel{-webkit-backdrop-filter:none;backdrop-filter:none;background:rgba(9,12,28,.92)}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+}
+</style>
+</head>
+<body>
+<div id="backdrop" aria-hidden="true"><i></i><i></i><i></i></div>
+<canvas id="sky" aria-hidden="true"></canvas>
+<div id="vignette" aria-hidden="true"></div>
+<div id="markers" aria-hidden="true"></div>
+<div id="srLive" class="sr-only" aria-live="polite"></div>
+
+<main id="app" class="is-intro">
+  <section id="composer" class="panel" aria-labelledby="brandTitle">
+    <div class="composer-head">
+      <h1 id="brandTitle" class="brand">一句话长成一颗星球</h1>
+      <div id="account" class="account"></div>
+    </div>
+    <p class="hero">一句话，长成一颗星球</p>
+    <p class="hero-sub">写下一句话，星尘会为它凝成一颗独一无二的星球。</p>
+    <div id="sharedBar" class="shared-bar" hidden>
+      <span id="sharedText"></span>
+      <a class="btn small" href="/">我也要生成一颗</a>
+    </div>
+    <form id="form" novalidate>
+      <label class="field-label" for="sentence">你想说的一句话</label>
+      <div class="input-row">
+        <input id="sentence" name="sentence" type="text" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false"
+          enterkeyhint="go" placeholder="例如：海在夜里轻轻呼吸" aria-describedby="sentenceHelp formMsg">
+        <button id="btnGenerate" class="btn primary" type="submit">生成星球</button>
+      </div>
+      <p class="help" id="sentenceHelp"><span id="counter">0 / 60</span><span class="privacy">只在本机生成，句子不会上传</span></p>
+    </form>
+    <p id="formMsg" class="msg" role="status" aria-live="polite"></p>
+    <div class="examples" id="examples">
+      <span>试试这些句子：</span>
+      <button type="button" class="chip" data-example="海在夜里轻轻呼吸，鲸鱼驮着星光回家。">海在夜里轻轻呼吸，鲸鱼驮着星光回家。</button>
+      <button type="button" class="chip" data-example="我点燃了一整个冬天的雪！">我点燃了一整个冬天的雪！</button>
+      <button type="button" class="chip" data-example="What if the last train leaves at dawn?">What if the last train leaves at dawn?</button>
+    </div>
+  </section>
+
+  <div id="stage" role="group" aria-label="星球视图">
+    <p class="stage-hint" aria-hidden="true">左右拖动可旋转 · 点击光点查看生命</p>
+  </div>
+
+  <div id="panel">
+    <section id="info" class="panel" aria-labelledby="infoTitle">
+      <h2 id="infoTitle">这颗星球</h2>
+      <label class="field-label" for="planetName">星球名称（可编辑）</label>
+      <input id="planetName" type="text" maxlength="24" autocomplete="off" spellcheck="false">
+      <p class="origin">源自这句话：<q id="originText"></q></p>
+      <ul id="traits" class="traits" aria-label="生成特征"></ul>
+      <p id="recipeWhy" class="why"></p>
+    </section>
+
+    <section id="controls" class="panel" aria-labelledby="controlsTitle">
+      <h2 id="controlsTitle">改变它</h2>
+      <div class="slider">
+        <div class="slider-head"><label for="time">演化阶段</label><output id="timeOut" for="time"></output></div>
+        <input id="time" type="range" min="0" max="100" step="1" value="60">
+        <div class="ticks" aria-hidden="true"><span>初生</span><span>成形</span><span>繁盛</span><span>暮年</span></div>
+      </div>
+      <div class="slider">
+        <div class="slider-head"><label for="chaos">混乱度</label><output id="chaosOut" for="chaos"></output></div>
+        <input id="chaos" type="range" min="0" max="100" step="1" value="40">
+        <div class="ticks" aria-hidden="true"><span>有序</span><span>混沌</span></div>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn" id="btnReimagine">重新想象</button>
+        <button type="button" class="btn" id="btnSave">保存星球</button>
+        <button type="button" class="btn" id="btnShare">分享星球</button>
+        <button type="button" class="btn" id="btnExport">导出图片</button>
+        <button type="button" class="btn" id="btnPause" aria-pressed="false">暂停自转</button>
+        <button type="button" class="btn wide" id="btnClear" aria-expanded="false" aria-controls="confirmBox">清除并重置…</button>
+      </div>
+      <div id="confirmBox" class="confirm" role="group" aria-labelledby="confirmText" hidden>
+        <p id="confirmText">这会删除本机保存的星球，并回到初始的深空页面。当前未保存的画面和输入框内容都会丢失，且无法撤销。</p>
+        <div class="confirm-actions">
+          <button type="button" class="btn danger" id="btnClearYes">确认清除</button>
+          <button type="button" class="btn" id="btnClearNo">取消</button>
+        </div>
+      </div>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+      <p id="storageNote" class="note-line" hidden>本机存储不可用：保存与恢复已停用，其余功能不受影响。</p>
+    </section>
+
+    <section id="life" class="panel" aria-labelledby="lifeTitle">
+      <h2 id="lifeTitle">星球上的生命</h2>
+      <div id="lifeCard" class="life-card"></div>
+      <ul id="lifeList" class="life-list"></ul>
+
+      <details class="rules" id="rules">
+        <summary>这些特征是怎么来的？</summary>
+        <ul>
+          <li><b>长短</b>：句子越长，星球越大，地貌越细密。</li>
+          <li><b>标点</b>：每个标点带来一条环带（最多三条）。问号让环破碎，引号让环成双，感叹号让环更亮，省略号和破折号让环化成雾。</li>
+          <li><b>词语</b>：词越多，云层越厚，轨道越多，生命也越多。</li>
+          <li><b>关键词</b>：海、火、冰、森、夜、云、沙、晶、石等字眼决定地貌类型；颜色词会把主色调拉向那种颜色。</li>
+          <li><b>生命</b>：每个生命标记都对应句中的一个词，词的字面意思决定它的形态。</li>
+          <li><b>重新想象</b>：保留原句，换一种地貌、颜色和环带。</li>
+        </ul>
+        <p class="note">这些是诗意化的创作规则：它们只把这句话当作一串字符来使用，并不是对你的人格或心理的分析。全部计算在本机完成，句子不会被上传或发送到任何地方。</p>
+      </details>
+    </section>
+  </div>
+</main>
+
+<dialog id="authDialog" class="dialog" aria-labelledby="authTitle">
+  <form id="authForm" method="dialog" novalidate>
+    <h2 id="authTitle">登录</h2>
+    <p class="dialog-note" id="authNote"></p>
+    <label class="field-label" for="authUser">用户名</label>
+    <input id="authUser" name="username" type="text" maxlength="20" autocomplete="username" autocapitalize="off" spellcheck="false">
+    <label class="field-label" for="authPass">密码</label>
+    <input id="authPass" name="password" type="password" maxlength="128" autocomplete="current-password">
+    <p id="authMsg" class="msg" role="alert"></p>
+    <div class="dialog-actions">
+      <button type="submit" class="btn primary" id="authSubmit">登录</button>
+      <button type="button" class="btn" id="authSwitch">没有账号？去注册</button>
+      <button type="button" class="btn" id="authCancel">取消</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="planetsDialog" class="dialog wide" aria-labelledby="planetsTitle">
+  <div class="dialog-head">
+    <h2 id="planetsTitle">我的星球</h2>
+    <button type="button" class="btn small" id="planetsClose">关闭</button>
+  </div>
+  <p class="dialog-note">星球默认只有你自己能看到。点“分享”会生成一个链接，拿到链接的人只能只读查看，不能修改或删除。</p>
+  <ul id="planetList" class="planet-list"></ul>
+  <p id="planetsMsg" class="msg" role="status" aria-live="polite"></p>
+</dialog>
+
+<script>
+(() => {
+'use strict';
+
+/* ================================================================
+ * 1. 基础工具
+ * ================================================================ */
+const TAU = Math.PI * 2;
+const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
+const lerp = (a, b, t) => a + (b - a) * t;
+const smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const $ = (id) => document.getElementById(id);
+/** 让出主线程：页面可见时用定时器（浏览器会在间隙里照常出帧），隐藏时用 MessageChannel（后台标签页里定时器会被限速） */
+const yieldToBrowser = (() => {
+  if (typeof MessageChannel !== 'function') return () => new Promise((resolve) => setTimeout(resolve, 0));
+  const ch = new MessageChannel(), queue = [];
+  ch.port1.onmessage = () => { const f = queue.shift(); if (f) f(); };
+  const yieldNow = () => new Promise((resolve) => { queue.push(resolve); ch.port2.postMessage(0); });
+  return () => (document.hidden ? yieldNow() : new Promise((resolve) => setTimeout(resolve, 0)));
+})();
+
+/** 字符串 → 32 位种子（FNV-1a，按码点） */
+function hashString(str) {
+  let h = 0x811c9dc5;
+  for (const ch of str) { h ^= ch.codePointAt(0); h = Math.imul(h, 0x01000193); }
+  h ^= h >>> 15; h = Math.imul(h, 0x2c1b3c6d); h ^= h >>> 12; h = Math.imul(h, 0x297a2d39); h ^= h >>> 15;
+  return h >>> 0;
+}
+/** 可复现的伪随机数发生器 */
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function hsl(h, s, l) {
+  h = ((h % 360) + 360) % 360;
+  const c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = l - c / 2;
+  let r = 0, g = 0, b = 0;
+  if (h < 60) { r = c; g = x; } else if (h < 120) { r = x; g = c; } else if (h < 180) { g = c; b = x; }
+  else if (h < 240) { g = x; b = c; } else if (h < 300) { r = x; b = c; } else { r = c; b = x; }
+  return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
+}
+const rgba = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+const mix3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+function normalize3(v) { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; }
+
+/* ================================================================
+ * 2. 文本分析：把一句话拆成可解释的字符特征
+ * ================================================================ */
+const MAX_CHARS = 60;
+const RE_SPACE = /\s/;
+const RE_PUNCT = /\p{P}/u;
+const RE_SYMBOL = /\p{S}/u;
+const RE_DIGIT = /\p{N}/u;
+const RE_LETTER = /\p{L}/u;
+const RE_CJK = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
+const RE_LATIN = /[A-Za-z]/;
+
+/** 按书写单元（字素）切分，兼容 emoji 与组合字符 */
+function graphemes(str) {
+  if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
+    try { return Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(str), (s) => s.segment); }
+    catch (e) { /* 退回码点切分 */ }
+  }
+  return Array.from(str);
+}
+/** 清理输入：去掉控制字符、合并空白、限制长度 */
+function cleanText(raw) {
+  let s = String(raw == null ? '' : raw);
+  s = s.replace(/[\u0000-\u001f\u007f-\u009f\u200b\u200e\u200f\u2028\u2029\ufeff]/g, ' ').replace(/\s+/g, ' ').trim();
+  const g = graphemes(s);
+  if (g.length > MAX_CHARS) s = g.slice(0, MAX_CHARS).join('').trim();
+  return s;
+}
+/** 分词：优先用浏览器自带的分词器，否则退回正则 */
+function segmentWords(text) {
+  let words = [];
+  if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
+    try {
+      for (const s of new Intl.Segmenter('zh-CN', { granularity: 'word' }).segment(text)) if (s.isWordLike) words.push(s.segment);
+    } catch (e) { words = []; }
+  }
+  if (!words.length) {
+    const re = /[\p{L}\p{N}]+/gu;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      if (RE_CJK.test(m[0])) for (const ch of m[0]) words.push(ch); else words.push(m[0]);
+    }
+  }
+  const out = [];
+  for (const w of words) {
+    const g = graphemes(w);
+    if (g.length <= 6) { out.push(w); continue; }
+    const size = RE_CJK.test(w) ? 2 : 6;
+    for (let i = 0; i < g.length; i += size) out.push(g.slice(i, i + size).join(''));
+  }
+  return out;
+}
+/** 关键词首次出现的位置；英文要求整词匹配 */
+function findKeyword(lower, kw) {
+  if (RE_LATIN.test(kw)) {
+    let idx = lower.indexOf(kw);
+    while (idx >= 0) {
+      const before = idx > 0 ? lower[idx - 1] : '', after = lower[idx + kw.length] || '';
+      if (!RE_LATIN.test(before) && !RE_LATIN.test(after)) return idx;
+      idx = lower.indexOf(kw, idx + 1);
+    }
+    return -1;
+  }
+  return lower.indexOf(kw);
+}
+
+const ARCH_KEYS = ['ocean', 'verdant', 'desert', 'lava', 'ice', 'gas', 'crystal', 'umbral', 'crater'];
+const LEX = {
+  ocean: '海 洋 水 河 湖 江 溪 浪 潮 雨 泉 池 潭 鱼 鲸 虾 蟹 贝 船 帆 港 岛 湿 润 泳 沉 泪 汗 沧 澜 淼 汐 ocean sea water river rain lake wave tide fish whale swim',
+  verdant: '森 林 树 木 草 花 叶 藤 竹 苗 芽 果 实 田 园 春 绿 植 苔 菌 菇 蜂 蝶 鸟 鹿 兔 猫 狗 马 羊 牛 猴 熊 狐 狼 虎 狮 象 鸡 鸭 鹅 蛙 蛇 龟 虫 蚁 蚕 芳 菲 繁 茂 forest tree flower grass leaf garden spring green plant bird cat dog',
+  desert: '沙 漠 尘 风 旱 荒 戈 壁 丘 墟 废 遗 迹 孤 独 旅 途 驼 鹰 蜥 干 渴 燥 枯 萎 落 黄 金 铜 锈 广 袤 desert sand wind dust dry lonely road gold',
+  lava: '火 焰 燃 烧 烬 熔 岩 浆 炭 炉 烟 灼 热 烫 沸 炸 炮 弹 怒 恨 妒 争 战 斗 杀 血 铁 钢 锻 铸 日 阳 晴 烈 炽 fire flame burn ash lava hot sun war anger blood iron',
+  ice: '冰 雪 霜 冬 寒 冷 冻 极 北 南 凉 凛 冽 纯 净 白 银 透 静 眠 睡 死 寂 凝 ice snow frost winter cold north south white pure sleep',
+  gas: '云 雾 气 烟 霭 霞 虹 霓 天 空 暴 飓 旋 涡 流 梦 幻 飘 渺 轻 柔 棉 絮 晨 昏 暮 浮 cloud fog mist sky wind storm dream float soft',
+  crystal: '光 电 雷 晶 钢 铁 玻 璃 镜 棱 钻 宝 石 玉 器 机 械 码 数 算 术 几 何 科 技 未 来 城 市 楼 塔 桥 路 街 灯 车 讯 号 波 频 light electric thunder crystal glass mirror diamond gem city tower machine code future',
+  umbral: '夜 星 月 暗 影 黑 深 渊 谜 秘 幽 冥 魂 鬼 神 魔 妖 巫 咒 玄 虚 无 默 忘 记 逝 离 别 伤 悲 怕 惧 磷 萤 night star moon dark shadow deep mystery ghost soul magic silent',
+  crater: '石 岩 山 峰 崖 陨 坑 矿 煤 灰 球 卫 寂 空 洞 宇 宙 银 河 远 航 探 索 陌 生 异 乡 荒 月 stone rock crater meteor space galaxy far explore',
+};
+const COLOR_WORDS = [
+  ['红', 2], ['赤', 4], ['朱', 8], ['橙', 26], ['金', 44], ['黄', 50], ['绿', 125], ['翠', 140], ['青', 172], ['碧', 165], ['蓝', 212],
+  ['靛', 238], ['紫', 275], ['粉', 330], ['绯', 345], ['黛', 235], ['棕', 22], ['褐', 20], ['白', -1], ['银', -2], ['灰', -3], ['黑', -4],
+  ['red', 2], ['orange', 26], ['gold', 44], ['yellow', 50], ['green', 125], ['cyan', 180], ['blue', 215], ['indigo', 240], ['purple', 275],
+  ['violet', 280], ['pink', 330], ['brown', 22], ['white', -1], ['silver', -2], ['gray', -3], ['grey', -3], ['black', -4],
+];
+const LIFE_LEX = {
+  aquatic: '鱼 鲸 虾 蟹 贝 豚 鲨 鱿 水母 海星 浪 潮 河 湖 海 洋 雨 泉 池 潭 船 帆 港 岛 泳 浮 沉 汐 淼 fish whale shark swim river sea ocean rain',
+  flora: '树 森 林 花 草 叶 藤 竹 苗 芽 果 实 田 园 菌 菇 苔 絮 柳 梅 兰 菊 莲 松 柏 芳 菲 tree flower grass leaf forest garden',
+  avian: '鸟 鹰 雁 鹤 燕 雀 鸦 鹊 鸢 凤 凰 羽 翅 飞 翔 纸 风筝 蝶 蜂 蜻 蜓 bird eagle fly wing butterfly',
+  fauna: '猫 狗 兔 马 羊 牛 猴 熊 狐 狼 虎 狮 象 鹿 鼠 蛇 龟 蛙 虫 蚁 龙 麒 麟 兽 宠 驯 养 cat dog rabbit horse lion tiger dragon',
+  luminous: '萤 光 灯 星 月 夜 梦 磷 霓 虹 辉 耀 闪 亮 晨 曦 烛 glow light star moon night dream lamp',
+  crystal: '晶 石 玉 钻 宝 矿 铁 钢 玻 璃 镜 冰 雪 霜 crystal glass diamond ice snow gem',
+  machine: '城 市 楼 塔 桥 路 街 车 船 飞 机 器 械 码 数 字 讯 号 电 波 钟 表 门 窗 站 港 city tower bridge road car ship machine code clock',
+  spirit: '神 仙 鬼 魂 灵 妖 巫 梦 谜 影 幻 歌 诗 画 琴 书 字 名 心 念 愿 爱 恨 思 记 忆 忘 spirit ghost dream soul song poem love memory',
+};
+
+function analyzeText(text) {
+  const chars = Array.from(text);
+  let len = 0, punct = 0, symbols = 0, digits = 0, letters = 0, cjk = 0, latin = 0, spaces = 0;
+  for (const ch of chars) {
+    if (RE_SPACE.test(ch)) { spaces++; continue; }
+    len++;
+    if (RE_PUNCT.test(ch)) punct++;
+    else if (RE_SYMBOL.test(ch)) symbols++;
+    else if (RE_DIGIT.test(ch)) digits++;
+    else if (RE_LETTER.test(ch)) { letters++; if (RE_CJK.test(ch)) cjk++; else if (RE_LATIN.test(ch)) latin++; }
+  }
+  const words = segmentWords(text);
+  const lower = text.toLowerCase();
+  // 地貌关键词：命中越多、关键词越长，权重越大
+  let arch = null;
+  for (const key of ARCH_KEYS) {
+    let score = 0, first = Infinity, word = '';
+    for (const kw of LEX[key].split(' ')) {
+      const pos = findKeyword(lower, kw);
+      if (pos >= 0) { score += kw.length; if (pos < first) { first = pos; word = kw; } }
+    }
+    if (score > 0 && (!arch || score > arch.score || (score === arch.score && first < arch.first))) arch = { key, score, first, word };
+  }
+  let color = null;
+  for (const [w, hue] of COLOR_WORDS) {
+    const pos = findKeyword(lower, w);
+    if (pos >= 0 && (!color || pos < color.pos)) color = { pos, hue, word: w };
+  }
+  return {
+    text, len, punct, symbols, digits, letters, cjk, latin, spaces, words, wordCount: words.length,
+    flags: {
+      question: /[?？]/.test(text), exclaim: /[!！]/.test(text), quote: /["“”「」『』]/.test(text),
+      ellipsis: /…|\.\.\./.test(text), dash: /—|--|～/.test(text),
+    },
+    arch, color,
+  };
+}
+
+/* ================================================================
+ * 3. 星球配方：文本特征 + 变体 → 视觉参数
+ * ================================================================ */
+const ARCH = {
+  ocean:   { label: '海洋星球',   mainHue: 205, jitter: 24, sea: 0.53, cloudMul: 1.0,  atmo: 1.0,  bump: 5.5, glowK: 0.5, spec: 1.0, heatK: 1 },
+  verdant: { label: '植被星球',   mainHue: 120, jitter: 30, sea: 0.4,  cloudMul: 1.15, atmo: 1.0,  bump: 6.0, glowK: 0.4, spec: 0.9, heatK: 1 },
+  desert:  { label: '沙漠星球',   mainHue: 32,  jitter: 16, sea: -1,   cloudMul: 0.45, atmo: 0.75, bump: 5.0, glowK: 0.3, spec: 0,   heatK: 0.8 },
+  lava:    { label: '熔岩星球',   mainHue: 14,  jitter: 12, sea: 0.4,  cloudMul: 0.35, atmo: 0.9,  bump: 7.5, glowK: 1.5, spec: 0.25, heatK: 0 },
+  ice:     { label: '冰霜星球',   mainHue: 200, jitter: 18, sea: -1,   cloudMul: 0.6,  atmo: 0.8,  bump: 4.0, glowK: 0.6, spec: 0.7, heatK: 0.5 },
+  gas:     { label: '气态巨行星', mainHue: null, jitter: 0, sea: -1,   cloudMul: 0,    atmo: 1.1,  bump: 1.2, glowK: 0.5, spec: 0,   heatK: 1 },
+  crystal: { label: '晶体星球',   mainHue: 285, jitter: 40, sea: -1,   cloudMul: 0.3,  atmo: 0.95, bump: 9.0, glowK: 1.1, spec: 1.3, heatK: 0.6 },
+  umbral:  { label: '幽影星球',   mainHue: 250, jitter: 30, sea: 0.42, cloudMul: 0.6,  atmo: 0.85, bump: 5.0, glowK: 1.4, spec: 0.7, heatK: 1 },
+  crater:  { label: '陨坑星球',   mainHue: 32,  jitter: 40, sea: -1,   cloudMul: 0,    atmo: 0.25, bump: 6.0, glowK: 0.2, spec: 0,   heatK: 0.7 },
+};
+const RING_STYLES = ['classic', 'broken', 'double', 'bright', 'misty', 'thin'];
+const NAME_A = {
+  ocean: ['静海', '潮汐', '盐歌', '深流', '鲸落', '蓝屿'],
+  verdant: ['青苔', '繁叶', '春昼', '林间', '花信', '萤草'],
+  desert: ['沙海', '孤旅', '金风', '落日', '旱原', '驼铃'],
+  lava: ['烬火', '熔光', '赤炉', '燃夜', '火种', '余烬'],
+  ice: ['霜语', '雪眠', '冰镜', '凛冬', '白夜', '寒星'],
+  gas: ['云海', '风暴', '流霞', '浮梦', '雾潮', '霓虹'],
+  crystal: ['折光', '棱镜', '晶簇', '回声', '电光', '镜城'],
+  umbral: ['夜潮', '幽光', '深梦', '暗星', '萤渊', '月影'],
+  crater: ['陨石', '寂原', '远航', '环形', '荒月', '孤峰'],
+};
+const NAME_B = ['星', '之星', '之庭', '之环', '界', '屿', '原', '摇篮', '灯塔'];
+const LIFE_FAM = {
+  aquatic: { color: [120, 220, 255], names: ['潮汐水母', '云鲸', '浮游鱼群', '月光鱿', '浅海歌鲷'],
+    desc: ['随「{f}」的潮汐成群游动，夜里会发出微弱的冷光。', '把「{f}」当作洄游的坐标，一辈子绕着赤道游。', '在「{f}」留下的浅滩里筑巢，潮落时会一起唱歌。'] },
+  flora: { color: [150, 235, 150], names: ['玻璃花', '风铃草', '行走树', '伞盖菌', '纸叶藤'],
+    desc: ['从「{f}」的意象里发芽，叶片会随昼夜开合。', '把「{f}」的形状长进叶脉，风一吹就沙沙作响。', '沿着「{f}」铺开成一片，踩上去会轻轻弹起。'] },
+  avian: { color: [255, 226, 170], names: ['风筝鸟', '纸鹤群', '长尾鸢', '晨歌雀'],
+    desc: ['把「{f}」当作迁徙的坐标，每年沿晨昏线盘旋一周。', '衔着「{f}」的碎片筑巢，羽毛上带着细小的星尘。', '只在「{f}」出现的地方降落，鸣声像远处的钟。'] },
+  fauna: { color: [255, 190, 130], names: ['绒角兽', '岩蜥', '长耳兔', '苔背熊'],
+    desc: ['在「{f}」留下的旷野里筑巢，性情温顺，喜欢结伴。', '背上的纹路和「{f}」一模一样，晒太阳时会打盹。', '顺着「{f}」的气味走，夜里会把幼崽围在中间。'] },
+  luminous: { color: [190, 255, 230], names: ['灯笼虫', '萤光藻', '星屑水母', '磷火蛾'],
+    desc: ['为「{f}」点亮的小小灯盏，熄灭时会聚成星尘。', '把「{f}」的光存进身体，黑暗里一闪一闪地呼吸。', '成群掠过「{f}」的表面，像一条会发光的河。'] },
+  crystal: { color: [214, 190, 255], names: ['共鸣晶簇', '折光塔', '棱镜花'],
+    desc: ['以「{f}」为晶核生长，能把星光折成七种颜色。', '每一面都映着「{f}」的影子，靠近会听见嗡鸣。', '在「{f}」的裂缝里结晶，越寒冷长得越快。'] },
+  machine: { color: [170, 200, 255], names: ['拾光塔', '巡游信标', '潮汐钟'],
+    desc: ['围绕「{f}」运转的古老装置，仍在向深空发送信号。', '每隔一段时间就回放一次「{f}」，像在等人回答。', '用「{f}」的碎片搭成，齿轮间漏出细碎的蓝光。'] },
+  spirit: { color: [255, 200, 235], names: ['梦游光灵', '回声精灵', '守夜灯灵'],
+    desc: ['由「{f}」凝成的光灵，喜欢在晨昏线附近徘徊。', '一遍遍重念「{f}」，声音轻得像星尘落地。', '守着「{f}」留下的温度，谁靠近都会觉得安心。'] },
+};
+const LIFE_BY_ARCH = {
+  ocean: ['aquatic', 'aquatic', 'flora', 'luminous'], verdant: ['flora', 'flora', 'fauna', 'avian'],
+  desert: ['fauna', 'crystal', 'flora', 'machine'], lava: ['crystal', 'machine', 'luminous', 'fauna'],
+  ice: ['crystal', 'luminous', 'fauna', 'aquatic'], gas: ['avian', 'spirit', 'luminous', 'aquatic'],
+  crystal: ['crystal', 'crystal', 'machine', 'luminous'], umbral: ['luminous', 'spirit', 'luminous', 'fauna'],
+  crater: ['machine', 'crystal', 'spirit', 'fauna'],
+};
+const LIFE_TRAIT = { aquatic: '水生群落', flora: '植被群落', avian: '飞羽群落', fauna: '走兽群落', luminous: '夜光生物', crystal: '晶体群落', machine: '机械遗存', spirit: '光灵群落' };
+const STOP = new Set(('the a an of to in is are was were and or but if what when where who how i you he she it we they me my your our his her their ' +
+  'this that these those at on for with from by as be do does did not no so than then too very just can will would could should have has had').split(' '));
+/** 只由虚词组成的片段不适合当作生命的来历 */
+const FUNC = new Set('了 的 着 过 吗 呢 吧 啊 呀 哦 嘛 么 是 在 我 你 他 她 它 这 那 个 位 只 条 件 次 种 些 和 与 或 及 就 都 也 还 又 把 被 给 让 从 向 对 于 上 下 里 中 内 外 前 后 来 去 说 看 想 要 会 能 可 以 之 其 而 且 但 却 因 为 所 以 如 果 虽 然 则 即 一 不 没 有 很 太 最 再 才 已 正 每 各 某 该 此'.split(''));
+const isFunctionWord = (w) => graphemes(w).every((ch) => FUNC.has(ch));
+
+function makeRamp(colors, at) {
+  const ramp = new Float32Array(64 * 3);
+  for (let i = 0; i < 64; i++) {
+    const e = i / 63;
+    let k = 0;
+    while (k < at.length - 1 && e > at[k + 1]) k++;
+    const t = clamp((e - at[k]) / (at[k + 1] - at[k]), 0, 1), a = colors[k], b = colors[k + 1];
+    ramp[i * 3] = a[0] + (b[0] - a[0]) * t; ramp[i * 3 + 1] = a[1] + (b[1] - a[1]) * t; ramp[i * 3 + 2] = a[2] + (b[2] - a[2]) * t;
+  }
+  return ramp;
+}
+function makePalette(rec) {
+  const A = ARCH[rec.arch], j = rec.hueJitter + rec.colorShift, sm = rec.satMul, la = rec.lightAdd;
+  const P = (h, s, l) => hsl(h + j, clamp(s * sm, 0, 1), clamp(l + la, 0.03, 0.97));
+  let pal;
+  switch (rec.arch) {
+    case 'ocean':
+      pal = { deep: P(224, .74, .14), shallow: P(190, .8, .47), low: P(92, .36, .45), mid: P(70, .3, .47), high: P(32, .22, .52), peak: P(210, .3, .91),
+        veg: P(128, .5, .31), ice: P(200, .45, .92), glow: P(186, .95, .66), atmo: P(206, .92, .62), cloud: P(210, .35, .97), ring: P(205, .45, .78) };
+      pal.ramp = makeRamp([pal.low, pal.mid, pal.high, pal.peak], [0, .35, .7, 1]);
+      break;
+    case 'verdant':
+      pal = { deep: P(202, .68, .17), shallow: P(172, .68, .43), low: P(108, .52, .39), mid: P(92, .46, .35), high: P(42, .28, .44), peak: P(60, .22, .86),
+        veg: P(126, .58, .29), ice: P(190, .38, .91), glow: P(150, .88, .62), atmo: P(168, .82, .6), cloud: P(180, .28, .97), ring: P(150, .38, .76) };
+      pal.ramp = makeRamp([pal.low, pal.mid, pal.high, pal.peak], [0, .35, .7, 1]);
+      break;
+    case 'desert':
+      pal = { deep: P(18, .5, .3), shallow: P(24, .52, .4), low: P(37, .64, .57), mid: P(27, .58, .46), high: P(14, .46, .36), peak: P(40, .36, .81),
+        veg: P(78, .36, .4), ice: P(35, .3, .89), glow: P(30, .92, .6), atmo: P(32, .86, .62), cloud: P(35, .42, .93), ring: P(32, .46, .72) };
+      pal.ramp = makeRamp([pal.deep, pal.low, pal.mid, pal.high, pal.peak], [0, .2, .5, .8, 1]);
+      break;
+    case 'lava':
+      pal = { deep: P(8, .86, .44), shallow: P(24, .98, .58), low: P(10, .26, .11), mid: P(6, .18, .18), high: P(18, .16, .27), peak: P(28, .22, .42),
+        veg: P(20, .3, .2), ice: P(20, .2, .6), glow: P(26, 1, .58), atmo: P(12, .92, .56), cloud: P(14, .3, .38), ring: P(18, .62, .56) };
+      pal.ramp = makeRamp([pal.low, pal.mid, pal.high, pal.peak], [0, .35, .7, 1]);
+      break;
+    case 'ice':
+      pal = { deep: P(206, .62, .3), shallow: P(196, .72, .52), low: P(200, .46, .78), mid: P(205, .42, .88), high: P(214, .38, .95), peak: P(220, .3, .99),
+        veg: P(190, .4, .8), ice: P(196, .52, .93), glow: P(186, .96, .7), atmo: P(196, .92, .72), cloud: P(205, .4, .98), ring: P(196, .46, .84) };
+      pal.ramp = makeRamp([pal.deep, pal.low, pal.mid, pal.high, pal.peak], [0, .22, .5, .78, 1]);
+      break;
+    case 'gas': {
+      const g = rec.gasHue + rec.colorShift, Q = (h, s, l) => hsl(h, clamp(s * sm, 0, 1), clamp(l + la, 0.03, 0.97));
+      pal = { band: [Q(g, .62, .4), Q(g + 26, .72, .62), Q(g - 20, .56, .32), Q(g + 40, .66, .76), Q(g + 10, .52, .5)],
+        deep: Q(g - 10, .5, .25), shallow: Q(g + 20, .6, .55), low: Q(g, .5, .45), mid: Q(g + 20, .6, .55), high: Q(g + 35, .6, .75), peak: Q(g + 45, .5, .9),
+        veg: Q(g, .4, .5), ice: Q(g + 30, .4, .9), glow: Q(g + 170, .95, .66), atmo: Q(g + 10, .85, .62), cloud: Q(g + 20, .3, .96), ring: Q(g + 25, .45, .78) };
+      pal.ramp = makeRamp(pal.band, [0, .25, .5, .75, 1]);
+      break;
+    }
+    case 'crystal':
+      pal = { deep: P(268, .62, .17), shallow: P(286, .66, .38), low: P(272, .52, .29), mid: P(302, .56, .48), high: P(190, .72, .7), peak: P(182, .62, .93),
+        veg: P(280, .5, .5), ice: P(200, .5, .92), glow: P(186, 1, .7), atmo: P(282, .88, .68), cloud: P(286, .42, .9), ring: P(292, .52, .8) };
+      pal.ramp = makeRamp([pal.deep, pal.low, pal.mid, pal.high, pal.peak], [0, .3, .6, .85, 1]);
+      break;
+    case 'umbral':
+      pal = { deep: P(246, .72, .33), shallow: P(256, .78, .5), low: P(240, .36, .09), mid: P(256, .3, .14), high: P(262, .26, .23), peak: P(250, .26, .42),
+        veg: P(250, .4, .3), ice: P(240, .3, .7), glow: hsl(rec.glowHue, 1, .64), atmo: P(258, .88, .62), cloud: P(250, .32, .62), ring: P(256, .42, .7) };
+      pal.ramp = makeRamp([pal.low, pal.mid, pal.high, pal.peak], [0, .35, .7, 1]);
+      break;
+    default:
+      pal = { deep: P(222, .14, .2), shallow: P(222, .12, .29), low: P(30, .12, .41), mid: P(32, .14, .54), high: P(34, .16, .68), peak: P(36, .2, .85),
+        veg: P(30, .1, .5), ice: P(210, .2, .88), glow: P(40, .85, .7), atmo: P(222, .35, .6), cloud: P(220, .1, .9), ring: P(30, .14, .7) };
+      pal.ramp = makeRamp([pal.deep, pal.low, pal.mid, pal.high, pal.peak], [0, .25, .5, .78, 1]);
+  }
+  return pal;
+}
+
+function makeRings(count, style, rnd, pal, rec) {
+  if (!count) return null;
+  const bands = [], base = pal.ring;
+  let inner = 1.24 + rnd() * 0.08;
+  const span = [0, 0.38 + rnd() * 0.12, 0.56 + rnd() * 0.12, 0.72 + rnd() * 0.1][count], gap = 0.07 + rnd() * 0.03;
+  for (let g = 0; g < count; g++) {
+    const width = span / count - gap * (count > 1 ? 1 : 0);
+    const n = style === 'thin' ? 3 : style === 'misty' ? 12 : style === 'broken' ? 22 : 8;
+    for (let i = 0; i < n; i++) {
+      if (style !== 'thin' && rnd() < (style === 'misty' ? 0.05 : 0.14)) continue;       // 环缝
+      const w = width / n;
+      const a = style === 'misty' ? 0.1 + rnd() * 0.22 : style === 'bright' ? 0.6 + rnd() * 0.4 : style === 'thin' ? 0.6 + rnd() * 0.35 : 0.3 + rnd() * 0.55;
+      const sh = 0.82 + rnd() * 0.3, col = [clamp(base[0] * sh, 0, 255), clamp(base[1] * sh, 0, 255), clamp(base[2] * sh, 0, 255)];
+      const band = { r: inner + (i + 0.5) * w, w: w * 1.08, a, css: rgba(col, a) };
+      if (style === 'broken') { band.dash = [0.3 + rnd() * 0.9, 0.04 + rnd() * 0.12, 0.15 + rnd() * 0.5, 0.04 + rnd() * 0.1, 0.5 + rnd() * 1.2, 0.05 + rnd() * 0.15]; band.dashOffset = rnd() * 3; }
+      bands.push(band);
+    }
+    inner += width + gap;
+  }
+  const rIn = bands[0].r - bands[0].w / 2, rOut = bands[bands.length - 1].r + bands[bands.length - 1].w / 2;
+  // 环在星球表面的投影密度表
+  const lut = new Uint8Array(256);
+  for (let q = 1; q < 256; q++) {
+    const rho = rIn + ((q - 1) / 254) * (rOut - rIn);
+    let d = 0;
+    for (const b of bands) if (Math.abs(rho - b.r) <= b.w / 2) d = Math.max(d, b.a);
+    lut[q] = Math.round(d * 255);
+  }
+  // 星球投在环上的影子方向（环平面内的角度）
+  const B = planetBasis(rec), L = rec.L, sr = Math.sin(rec.roll), cr = Math.cos(rec.roll);
+  const lx = L[0] * cr + L[1] * sr, ly = L[0] * B.F[0] + L[1] * B.F[1] + L[2] * B.F[2];
+  return { bands, rIn, rOut, lut, roll: rec.roll, k: Math.sin(rec.pitch), shadowPhi: Math.atan2(-ly, -lx) };
+}
+function makeOrbits(n, rnd, pal) {
+  const list = [];
+  for (let i = 0; i < n; i++) {
+    const a = 1.55 + i * 0.42 + rnd() * 0.16;
+    list.push({
+      a, b: a * (0.26 + rnd() * 0.2), rot: (rnd() - 0.5) * 1.1, phase: rnd() * TAU,
+      speed: ((0.05 + rnd() * 0.05) / (1 + i * 0.35)) * (rnd() < 0.5 ? 1 : -1),
+      moon: 2.2 + rnd() * 2.2, col: mix3(pal.ring, [255, 255, 255], 0.35), css: `rgba(190,200,255,${(0.15 + rnd() * 0.1).toFixed(3)})`,
+    });
+  }
+  return list;
+}
+function lifeFamily(frag, arch, rnd) {
+  const lower = frag.toLowerCase();
+  let best = null;
+  for (const key in LIFE_LEX) {
+    for (const kw of LIFE_LEX[key].split(' ')) {
+      if (findKeyword(lower, kw) >= 0 && (!best || kw.length > best.len)) best = { key, len: kw.length };
+    }
+  }
+  if (best) return best.key;
+  const r = rnd();
+  if (RE_CJK.test(frag)) { const o = LIFE_BY_ARCH[arch]; return o[Math.floor(r * o.length)]; }
+  if (RE_LATIN.test(frag)) return ['machine', 'crystal', 'spirit', 'avian'][Math.floor(r * 4)];
+  if (RE_DIGIT.test(frag)) return ['machine', 'crystal', 'luminous', 'machine'][Math.floor(r * 4)];
+  return ['spirit', 'luminous', 'machine', 'flora'][Math.floor(r * 4)];
+}
+function makeLives(a, arch, rnd, brnd) {
+  const n = clamp(2 + Math.round(a.wordCount / 3), 3, 6);
+  let cands = a.words.slice();
+  if (!cands.length) cands = [graphemes(a.text).slice(0, 4).join('')];      // 只有标点或符号的句子
+  if (cands.length > 1) {
+    const content = cands.filter((w) => !STOP.has(w.toLowerCase()) && !isFunctionWord(w));
+    if (content.length) cands = content;
+  }
+  // 片段的选择对同一句话保持稳定：长词优先，再加一点固定的随机
+  const scored = cands.map((w) => ({ w, s: graphemes(w).length + brnd() * 1.6 })).sort((x, y) => y.s - x.s);
+  const pool = scored.map((o) => o.w), used = new Set(), lives = [];
+  for (let i = 0; i < n; i++) {
+    const frag = pool[i % pool.length], fam = lifeFamily(frag, arch, rnd), F = LIFE_FAM[fam];
+    let name = F.names[Math.floor(rnd() * F.names.length)];
+    for (let k = 0; k < F.names.length && used.has(name); k++) name = F.names[(F.names.indexOf(name) + 1) % F.names.length];
+    used.add(name);
+    lives.push({
+      i, frag, fam, name, desc: F.desc[i % F.desc.length].replace('{f}', frag), born: 0.2 + 0.06 * i, color: F.color,
+      lonO: brnd() * TAU + (i * TAU) / n, latO: (i % 2 ? 1 : -1) * (0.22 + 0.2 * brnd()),
+      lonC: rnd() * TAU, latC: Math.asin((rnd() * 2 - 1) * 0.8),
+    });
+  }
+  return lives;
+}
+function makeTraits(rec) {
+  const A = ARCH[rec.arch], out = [], cn = ['', '单', '双', '三'];
+  out.push({ ocean: '海洋覆盖过半', verdant: '陆地植被', desert: '沙海连绵', lava: '熔岩裂谷', ice: '极地冰盖', gas: '风暴之眼', crystal: '晶体山脊', umbral: '夜光脉络', crater: '陨坑密布' }[rec.arch]);
+  if (rec.arch === 'gas' || rec.cloudBase >= 0.5) out.push('雾海丰富');
+  else if (A.cloudMul === 0) out.push('没有云层');
+  else if (rec.cloudBase <= 0.3) out.push('云层稀薄');
+  else out.push('云层适中');
+  if (rec.ringCount) out.push(rec.ringStyle === 'classic' ? cn[rec.ringCount] + '环' : rec.ringStyle === 'double' ? cn[rec.ringCount] + '层星环' : { broken: '破碎星环', bright: '明亮星环', misty: '雾状星环', thin: '细线星环' }[rec.ringStyle]);
+  const fams = rec.lives.map((l) => l.fam);
+  if (fams.includes('luminous')) out.push('夜光生物');
+  else if (rec.lives.length >= 5) out.push('生命繁茂');
+  else out.push(LIFE_TRAIT[fams[0]]);
+  out.push(cn[rec.orbitCount] + '轨');
+  if (rec.size >= 0.97) out.push('巨型星球'); else if (rec.size <= 0.84) out.push('小型星球');
+  return out.slice(0, 4);
+}
+function makeWhy(a, rec) {
+  const head = `这句话有 ${a.len} 个字符、${a.punct} 个标点、${a.wordCount} 个词`;
+  let why;
+  if (rec.variant > 0) why = `；重新想象后换成了${ARCH[rec.arch].label}`;
+  else if (rec.archWord) why = `；「${rec.archWord}」等字眼把它引向${ARCH[rec.arch].label}`;
+  else why = `；没有明显的地貌关键词，由字符特征定成了${ARCH[rec.arch].label}`;
+  return `${head}${why}；${rec.ringCount ? rec.ringCount + ' 条环带' : '没有环带'}，${rec.orbitCount} 条轨道。`;
+}
+/** 视图空间里的星球坐标基：N 北极（自转轴）、F 零度经线方向、X 向东 */
+function planetBasis(rec) {
+  const sr = Math.sin(rec.roll), cr = Math.cos(rec.roll), sp = Math.sin(rec.pitch), cp = Math.cos(rec.pitch);
+  const N = [sr * cp, -cr * cp, sp], F = [-sp * sr, sp * cr, cp];
+  const X = [F[1] * N[2] - F[2] * N[1], F[2] * N[0] - F[0] * N[2], F[0] * N[1] - F[1] * N[0]];
+  return { N, F, X };
+}
+
+function makeRecipe(a, variant) {
+  const baseSeed = hashString(a.text);
+  const seed = hashString(a.text + '\u0000' + variant);
+  const rnd = mulberry32(seed), brnd = mulberry32(baseSeed ^ 0x9e3779b9);
+  // 地貌类型：关键词优先，否则由句子本身决定；重新想象时换一种
+  let idx = a.arch ? ARCH_KEYS.indexOf(a.arch.key) : Math.floor(brnd() * ARCH_KEYS.length);
+  if (variant > 0) idx = (idx + variant * 2) % ARCH_KEYS.length;
+  const arch = ARCH_KEYS[idx], A = ARCH[arch];
+  // 长度 → 大小与地貌密度；词数 → 云量与轨道
+  const size = 0.82 + 0.18 * smoothstep(3, 44, a.len);
+  const detail = 0.85 + 0.55 * smoothstep(0, 30, a.len);
+  const cloudBase = clamp((0.16 + 0.065 * a.wordCount) * A.cloudMul, 0, 0.85);
+  const orbitCount = clamp(Math.round(a.wordCount / 4), 1, 3);
+  // 标点 → 环带
+  let ringCount = Math.min(3, a.punct);
+  if (a.flags.quote) ringCount = Math.max(ringCount, 2);
+  if (a.flags.exclaim) ringCount = Math.max(ringCount, 1);
+  let ringStyle = 'classic';
+  if (a.flags.question) ringStyle = 'broken';
+  else if (a.flags.quote) ringStyle = 'double';
+  else if (a.flags.exclaim) ringStyle = 'bright';
+  else if (a.flags.ellipsis || a.flags.dash) ringStyle = 'misty';
+  else if (a.latin + a.digits > a.cjk) ringStyle = 'thin';
+  if (variant > 0) ringStyle = RING_STYLES[(RING_STYLES.indexOf(ringStyle) + variant) % RING_STYLES.length];
+  // 朝向与光照
+  const roll = (rnd() - 0.5) * 0.9, pitch = 0.14 + rnd() * 0.36;
+  const L = normalize3([-0.5 + (rnd() - 0.5) * 0.24, -0.44 + (rnd() - 0.5) * 0.2, 0.74]);
+  // 色彩
+  const gasHue = rnd() * 360, glowHue = rnd() < 0.5 ? 176 + rnd() * 30 : 282 + rnd() * 40;
+  let hueJitter = (rnd() - 0.5) * 2 * A.jitter;
+  if (variant > 0) hueJitter += (((variant * 137) % 360) - 180) * Math.min(1.5, A.jitter / 24);
+  let colorShift = 0, satMul = 1, lightAdd = 0;
+  if (a.color) {
+    if (a.color.hue >= 0) {
+      const main = A.mainHue == null ? gasHue : A.mainHue;
+      colorShift = ((((a.color.hue - main) % 360) + 540) % 360 - 180) * 0.8;
+    } else if (a.color.hue === -1) { satMul = 0.3; lightAdd = 0.1; }
+    else if (a.color.hue === -2) { satMul = 0.35; lightAdd = 0.04; }
+    else if (a.color.hue === -3) { satMul = 0.22; }
+    else { satMul = 0.6; lightAdd = -0.09; }
+  }
+  const rec = {
+    text: a.text, variant, seed, baseSeed, arch, archWord: a.arch ? a.arch.word : '', size, detail, cloudBase, orbitCount,
+    ringCount, ringStyle, roll, pitch, L, gasHue, glowHue, hueJitter, colorShift, satMul, lightAdd,
+    sea: A.sea < 0 ? -1 : A.sea + (rnd() - 0.5) * 0.08,
+  };
+  rec.pal = makePalette(rec);
+  rec.basis = planetBasis(rec);
+  rec.rings = makeRings(ringCount, ringStyle, rnd, rec.pal, rec);
+  rec.orbits = makeOrbits(orbitCount, rnd, rec.pal);
+  rec.lives = makeLives(a, arch, rnd, brnd);
+  const na = NAME_A[arch][Math.floor(rnd() * NAME_A[arch].length)], nb = NAME_B.filter((b) => b[0] !== na[na.length - 1]);
+  rec.name = na + nb[Math.floor(rnd() * nb.length)];
+  rec.traits = makeTraits(rec);
+  rec.why = makeWhy(a, rec);
+  return rec;
+}
+
+/* ================================================================
+ * 4. 噪声与地表场（分片计算，不阻塞动画）
+ * ================================================================ */
+const TW = 1024, TH = 512, TN = TW * TH, TMASK = TW - 1;
+
+/** 带种子的三维梯度噪声 */
+function makeNoise(seed) {
+  const perm = new Uint8Array(256), p = new Uint8Array(512), r = mulberry32(seed);
+  for (let i = 0; i < 256; i++) perm[i] = i;
+  for (let i = 255; i > 0; i--) { const j = (r() * (i + 1)) | 0, t = perm[i]; perm[i] = perm[j]; perm[j] = t; }
+  for (let i = 0; i < 512; i++) p[i] = perm[i & 255];
+  const fade = (t) => t * t * t * (t * (t * 6 - 15) + 10);
+  const grad = (h, x, y, z) => {
+    h &= 15;
+    const u = h < 8 ? x : y, v = h < 4 ? y : h === 12 || h === 14 ? x : z;
+    return ((h & 1) === 0 ? u : -u) + ((h & 2) === 0 ? v : -v);
+  };
+  return (x, y, z) => {
+    const X = Math.floor(x), Y = Math.floor(y), Z = Math.floor(z);
+    x -= X; y -= Y; z -= Z;
+    const xi = X & 255, yi = Y & 255, zi = Z & 255;
+    const u = fade(x), v = fade(y), w = fade(z);
+    const A = p[xi] + yi, AA = p[A] + zi, AB = p[A + 1] + zi, B = p[xi + 1] + yi, BA = p[B] + zi, BB = p[B + 1] + zi;
+    const a0 = grad(p[AA], x, y, z), a1 = grad(p[BA], x - 1, y, z), b0 = grad(p[AB], x, y - 1, z), b1 = grad(p[BB], x - 1, y - 1, z);
+    const c0 = grad(p[AA + 1], x, y, z - 1), c1 = grad(p[BA + 1], x - 1, y, z - 1), d0 = grad(p[AB + 1], x, y - 1, z - 1), d1 = grad(p[BB + 1], x - 1, y - 1, z - 1);
+    const x0 = a0 + (a1 - a0) * u, x1 = b0 + (b1 - b0) * u, x2 = c0 + (c1 - c0) * u, x3 = d0 + (d1 - d0) * u;
+    const y0 = x0 + (x1 - x0) * v, y1 = x2 + (x3 - x2) * v;
+    return y0 + (y1 - y0) * w;
+  };
+}
+function fbm(noise, x, y, z, oct, lac, gain) {
+  let a = 1, f = 1, s = 0, n = 0;
+  for (let o = 0; o < oct; o++) { s += a * noise(x * f + o * 17.3, y * f - o * 9.1, z * f + o * 5.7); n += a; a *= gain; f *= lac; }
+  return s / n;
+}
+function ridged(noise, x, y, z, oct, lac, gain) {
+  let a = 1, f = 1, s = 0, n = 0, w = 1;
+  for (let o = 0; o < oct; o++) {
+    let v = 1 - Math.abs(noise(x * f + o * 13.7, y * f + o * 7.9, z * f - o * 3.3));
+    v *= v * w; w = clamp(v * 2, 0, 1);
+    s += a * v; n += a; a *= gain; f *= lac;
+  }
+  return s / n;
+}
+function hash3(x, y, z, seed) {
+  let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(z, 1274126177) + seed;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return (h ^ (h >>> 16)) >>> 0;
+}
+/** 到最近特征点的距离（细胞噪声） */
+function worley(x, y, z, seed) {
+  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+  let best = 9;
+  for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    const cx = xi + dx, cy = yi + dy, cz = zi + dz, h = hash3(cx, cy, cz, seed);
+    const ex = cx + (h & 1023) / 1023 - x, ey = cy + ((h >>> 10) & 1023) / 1023 - y, ez = cz + ((h >>> 20) & 1023) / 1023 - z;
+    const d = ex * ex + ey * ey + ez * ez;
+    if (d < best) best = d;
+  }
+  return Math.sqrt(best);
+}
+/** 陨坑剖面：碗状凹陷加隆起的坑缘 */
+function craterField(x, y, z, seed) {
+  let v = 0;
+  for (let o = 0; o < 2; o++) {
+    const f = o === 0 ? 3.1 : 7.4, s = o === 0 ? 1 : 0.45;
+    const r = worley(x * f + o * 19.1, y * f - o * 7.3, z * f + o * 3.7, seed + o * 101) / 0.36;
+    v += s * (r < 1 ? (r * r - 1) * 0.55 + 0.3 * smoothstep(0.72, 1, r) : 0.3 * (1 - smoothstep(1, 1.4, r)));
+  }
+  return v;
+}
+/** 把一个场拉伸到 0–1（按分位数去掉极端值） */
+function normalizeField(arr) {
+  const step = Math.max(1, Math.floor(TN / 6000)), s = [];
+  for (let i = 0; i < TN; i += step) s.push(arr[i]);
+  s.sort((a, b) => a - b);
+  const lo = s[Math.floor(s.length * 0.004)], inv = 1 / Math.max(1e-6, s[Math.floor(s.length * 0.996)] - lo);
+  for (let i = 0; i < TN; i++) { const v = (arr[i] - lo) * inv; arr[i] = v < 0 ? 0 : v > 1 ? 1 : v; }
+}
+
+let FIELDS = null;
+function getFields() {
+  if (!FIELDS) {
+    FIELDS = {
+      f1: new Float32Array(TN), f2: new Float32Array(TN), f3: new Float32Array(TN), wx: new Float32Array(TN), wy: new Float32Array(TN),
+      mo: new Float32Array(TN), cl: new Float32Array(TN), clo: new Float32Array(TN), fc: new Float32Array(TN), fo: new Float32Array(TN),
+      h: new Float32Array(TN), tmp: null,
+      lat: new Float32Array(TH), cosLat: new Float32Array(TH), latR: new Float32Array(TH), lonR: new Float32Array(TW),
+      sinL: new Float32Array(TW), cosL: new Float32Array(TW),
+    };
+  }
+  return FIELDS;
+}
+
+/** 为一颗星球生成全部地表场；每帧只算一小段，期间画面照常刷新 */
+async function buildFields(rec, token) {
+  const F = getFields(), arch = rec.arch, det = rec.detail;
+  const n1 = makeNoise(rec.seed), n2 = makeNoise(rec.seed ^ 0x5bd1e995);
+  const isCrater = arch === 'crater';
+  if (isCrater && !F.tmp) F.tmp = new Float32Array(TN);
+  for (let j = 0; j < TH; j++) {
+    const lat = Math.PI / 2 - ((j + 0.5) / TH) * Math.PI;
+    F.latR[j] = lat; F.lat[j] = Math.sin(lat); F.cosLat[j] = Math.cos(lat);
+  }
+  for (let i = 0; i < TW; i++) {
+    const lon = ((i + 0.5) / TW) * TAU - Math.PI;
+    F.lonR[i] = lon; F.sinL[i] = Math.sin(lon); F.cosL[i] = Math.cos(lon);
+  }
+  let slice = performance.now();
+  for (let j = 0; j < TH; j++) {
+    const y = F.lat[j], c = F.cosLat[j], row = j * TW;
+    for (let i = 0; i < TW; i++) {
+      const x = c * F.sinL[i], z = c * F.cosL[i], k = row + i;
+      F.f1[k] = fbm(n1, x * 1.25 * det, y * 1.25 * det, z * 1.25 * det, 5, 2.03, 0.5);
+      F.f2[k] = ridged(n2, x * 2.3 * det + 11.3, y * 2.3 * det - 7.9, z * 2.3 * det + 3.1, 4, 2.1, 0.5);
+      F.f3[k] = fbm(n2, x * 7 + 31.7, y * 7 - 12.3, z * 7 + 4.1, 3, 2, 0.5);
+      const wxa = fbm(n1, x * 1.6 + 9.2, y * 1.6 + 3.3, z * 1.6 - 7.7, 2, 2, 0.5);
+      const wya = fbm(n1, x * 1.6 - 4.4, y * 1.6 + 8.8, z * 1.6 + 2.2, 2, 2, 0.5);
+      F.wx[k] = wxa * 1.6; F.wy[k] = wya * 1.6;
+      F.mo[k] = fbm(n2, x * 1.4 - 20.5, y * 1.4 + 14.1, z * 1.4 + 33.9, 3, 2, 0.5);
+      F.cl[k] = fbm(n1, x * 2.1 + wxa * 0.55 + 50.5, y * 2.1 + wya * 0.55 - 60.6, z * 2.1 + 70.7, 5, 2.05, 0.52);
+      if (isCrater) F.tmp[k] = craterField(x, y, z, rec.seed | 1);
+    }
+    if ((j & 1) === 1 && performance.now() - slice > 10) {
+      await yieldToBrowser();
+      if (token !== genToken) return false;
+      slice = performance.now();
+    }
+  }
+  normalizeField(F.f1); normalizeField(F.f2); normalizeField(F.f3); normalizeField(F.mo); normalizeField(F.cl);
+  // 混沌高度：由各地貌类型自己的规则从噪声场里组合出来
+  for (let j = 0; j < TH; j++) {
+    const latR = F.latR[j], row = j * TW;
+    for (let i = 0; i < TW; i++) {
+      const k = row + i, f1 = F.f1[k], f2 = F.f2[k], f3 = F.f3[k], lon = F.lonR[i];
+      let raw;
+      switch (arch) {
+        case 'desert': raw = f1 * 0.56 + f2 * 0.3 + f3 * 0.14; break;
+        case 'lava': raw = (1 - f2) * 0.52 + f1 * 0.4 + f3 * 0.08; break;
+        case 'crystal': raw = f2 * 0.55 + f1 * 0.33 + f3 * 0.12; break;
+        case 'crater': raw = f1 * 0.5 + (F.tmp[k] + 0.3) * 0.45 + f3 * 0.08; break;
+        case 'gas': raw = 0.5 + 0.5 * Math.sin(latR * 6 + (f1 - 0.5) * 7 + (f2 - 0.5) * 2.2 + lon); break;
+        default: raw = f1 * 0.66 + f2 * 0.24 + f3 * 0.1;
+      }
+      F.fc[k] = raw;
+    }
+    if ((j & 7) === 7 && performance.now() - slice > 10) { await yieldToBrowser(); if (token !== genToken) return false; slice = performance.now(); }
+  }
+  normalizeField(F.fc);
+  // 有序高度：整齐的阶地与纬向条带；以及有序的云带
+  for (let j = 0; j < TH; j++) {
+    const latR = F.latR[j], row = j * TW;
+    for (let i = 0; i < TW; i++) {
+      const k = row + i, lon = F.lonR[i], raw = F.fc[k];
+      if (arch === 'gas') {
+        F.fo[k] = 0.5 + 0.5 * Math.sin(latR * 9 + 0.35 * Math.sin(lon * 3) + 0.2 * Math.sin(lon * 7 + latR * 4));
+      } else {
+        const q = raw * 7, fl = Math.floor(q);
+        const terr = (fl + smoothstep(0.3, 0.7, q - fl)) / 7;
+        const band = 0.5 + 0.5 * Math.cos(latR * 5.5 + 0.45 * Math.sin(lon * 2));
+        F.fo[k] = terr * 0.68 + band * 0.32;
+      }
+      F.clo[k] = 0.55 * (0.5 + 0.5 * Math.cos(latR * 7.5 + 0.5 * Math.sin(lon * 3 + latR * 2))) + 0.45 * F.cl[k];
+    }
+    if ((j & 7) === 7 && performance.now() - slice > 10) { await yieldToBrowser(); if (token !== genToken) return false; slice = performance.now(); }
+  }
+  return true;
+}
+
+/* ================================================================
+ * 5. 地表合成：时间与混乱度 → 颜色 / 法线 / 云
+ * ================================================================ */
+const STAGES = [
+  { name: '初生', desc: '熔火未熄，尚无生命' },
+  { name: '成形', desc: '海洋与大气出现，生命初现' },
+  { name: '繁盛', desc: '生命遍布，地貌最丰富' },
+  { name: '暮年', desc: '光芒转红，生命沉睡' },
+];
+const stageOf = (t) => (t < 0.22 ? 0 : t < 0.5 ? 1 : t < 0.82 ? 2 : 3);
+
+function timeParams(rec, t) {
+  const A = ARCH[rec.arch];
+  const life = smoothstep(0.2, 0.52, t) * (1 - 0.72 * smoothstep(0.82, 1, t));
+  const heat = 1 - smoothstep(0.02, 0.3, t);
+  const age = smoothstep(0.8, 1, t);
+  const m = smoothstep(0, 0.35, t);
+  let lr = lerp(0.9, 1.0, m), lg = lerp(0.97, 0.98, m), lb = lerp(1.1, 0.94, m);
+  lr = lerp(lr, 1.0, age); lg = lerp(lg, 0.7, age); lb = lerp(lb, 0.48, age);
+  const power = lerp(1.12, 1.0, m) * (1 - 0.14 * age);
+  const iceBase = { ice: 0.1, gas: 9, lava: 9, desert: 0.93, crater: 9, crystal: 0.92 }[rec.arch] || 0.84;
+  const iceLat = iceBase + (1.3 - iceBase) * (1 - smoothstep(0.08, 0.4, t)) - (rec.arch === 'ice' ? 0.08 : 0.4) * age;
+  const atmoCol = mix3(mix3(rec.pal.atmo, [255, 140, 80], heat * 0.6 * A.heatK), [205, 196, 214], age * 0.35);
+  const seaDrop = A.heatK === 0 ? 0.12 : 0.3;      // 初生时海面很低，熔岩星球例外
+  return {
+    t, stage: stageOf(t), life, heat, age, lifeK: 0.35 + 0.65 * life, heatK: A.heatK, lavaK: 1 - 0.7 * age,
+    sea: A.sea < 0 ? -1 : rec.sea - seaDrop * (1 - smoothstep(0.04, 0.42, t)) - 0.07 * age,
+    iceLat, cloud: rec.cloudBase * smoothstep(0.1, 0.5, t) * (1 - 0.5 * age),
+    atmoStr: A.atmo * (0.3 + 0.7 * smoothstep(0.03, 0.45, t)) * (1 - 0.25 * age), atmoCol,
+    vegK: { verdant: 1, ocean: 0.85, desert: 0.7 }[rec.arch] || 0,
+    lr: lr * power, lg: lg * power, lb: lb * power, amb: 0.07,
+    glowCol: rec.pal.glow, glowK: Math.min(1, A.glowK * (0.7 + 0.5 * life) * (1 - 0.5 * age)),
+    cloudCol: rec.pal.cloud, spec: A.spec * 0.6, specN: 1 / Math.hypot(rec.L[0], rec.L[1], rec.L[2] + 1),
+  };
+}
+const lifeState = (life, t) => (t < life.born ? 0 : t > 0.9 ? 2 : 1);
+const LIFE_STATE_TEXT = ['尚未诞生', '繁盛', '沉睡'];
+
+let _r = 0, _g = 0, _b = 0;
+function rampAt(ramp, e) {
+  const t = (e < 0 ? 0 : e > 0.999 ? 0.999 : e) * 63, q = t | 0, f = t - q, q3 = q * 3;
+  _r = ramp[q3] + (ramp[q3 + 3] - ramp[q3]) * f;
+  _g = ramp[q3 + 1] + (ramp[q3 + 4] - ramp[q3 + 1]) * f;
+  _b = ramp[q3 + 2] + (ramp[q3 + 5] - ramp[q3 + 2]) * f;
+}
+/** 单个纹素的颜色、是否水体、发光强度与熔火强度 */
+function shadeTexel(S, k, h, lat) {
+  const P = S.pal, tp = S.tp, F = S.F, f2 = F.f2[k], f3 = F.f3[k], mo = F.mo[k];
+  let r, g, b, water = 0, glow = 0, liquid = false, t, d, e;
+  switch (S.arch) {
+    case 'ocean': case 'verdant': case 'umbral': {
+      const sea = tp.sea;
+      if (h < sea) {
+        d = (sea - h) / sea; t = smoothstep(0, 0.7, d);
+        r = lerp(P.shallow[0], P.deep[0], t); g = lerp(P.shallow[1], P.deep[1], t); b = lerp(P.shallow[2], P.deep[2], t);
+        water = 1 - 0.4 * smoothstep(0.02, 0.2, d); liquid = true;
+        if (S.arch === 'umbral') glow = smoothstep(0.42, 0.75, mo) * 0.6 * tp.lifeK;      // 会发光的夜海
+      } else {
+        e = (h - sea) / (1 - sea);
+        rampAt(P.ramp, e); r = _r; g = _g; b = _b;
+        const veg = smoothstep(0.36, 0.6, mo) * (1 - smoothstep(0.42, 0.78, e)) * tp.life * tp.vegK;
+        r = lerp(r, P.veg[0], veg); g = lerp(g, P.veg[1], veg); b = lerp(b, P.veg[2], veg);
+        if (S.arch === 'umbral') glow = smoothstep(0.8, 0.93, f2) * 0.95 * tp.lifeK;      // 夜光脉络
+      }
+      break;
+    }
+    case 'desert': {
+      rampAt(P.ramp, h); r = _r; g = _g; b = _b;
+      const veg = smoothstep(0.55, 0.75, mo) * (1 - smoothstep(0.15, 0.45, h)) * tp.life * tp.vegK;
+      r = lerp(r, P.veg[0], veg); g = lerp(g, P.veg[1], veg); b = lerp(b, P.veg[2], veg);
+      break;
+    }
+    case 'lava': {
+      const lv = tp.sea;
+      if (h < lv) {
+        t = smoothstep(0, 0.8, (lv - h) / lv);
+        r = lerp(P.shallow[0], P.deep[0], t); g = lerp(P.shallow[1], P.deep[1], t); b = lerp(P.shallow[2], P.deep[2], t);
+        glow = 1 - 0.45 * t; water = 0.25; liquid = true;
+      } else {
+        e = (h - lv) / (1 - lv);
+        rampAt(P.ramp, e); r = _r; g = _g; b = _b;
+        const crack = clamp(smoothstep(0.12, 0, e) * (0.55 + 0.45 * f3) + smoothstep(0.86, 0.97, f2) * (1 - e) * 0.8, 0, 1);
+        glow = crack * tp.lavaK;
+        r = lerp(r, P.shallow[0], crack * 0.5); g = lerp(g, P.shallow[1], crack * 0.5); b = lerp(b, P.shallow[2], crack * 0.5);
+      }
+      break;
+    }
+    case 'ice': {
+      rampAt(P.ramp, h); r = _r; g = _g; b = _b;
+      const crack = smoothstep(0.84, 0.96, f2);
+      r = lerp(r, P.deep[0], crack * 0.8); g = lerp(g, P.deep[1], crack * 0.8); b = lerp(b, P.deep[2], crack * 0.8);
+      glow = crack * 0.22 * tp.lifeK; water = 0.55 * (1 - crack);
+      break;
+    }
+    case 'gas': {
+      rampAt(P.ramp, h); r = _r; g = _g; b = _b;
+      const storm = smoothstep(0.8, 0.93, f2) * (1 - (lat < 0 ? -lat : lat));
+      r = lerp(r, P.peak[0], storm * 0.55); g = lerp(g, P.peak[1], storm * 0.55); b = lerp(b, P.peak[2], storm * 0.55);
+      glow = smoothstep(0.84, 0.98, lat < 0 ? -lat : lat) * (0.35 + 0.65 * f3) * 0.6 * tp.lifeK;      // 极光
+      break;
+    }
+    case 'crystal': {
+      rampAt(P.ramp, h); r = _r; g = _g; b = _b;
+      glow = smoothstep(0.72, 0.95, f2) * 0.75 * tp.lifeK; water = 0.9;
+      break;
+    }
+    default: {
+      rampAt(P.ramp, h); r = _r; g = _g; b = _b;
+    }
+  }
+  // 冰盖
+  if (tp.iceLat < 1.02) {
+    const ice = smoothstep(tp.iceLat, tp.iceLat + 0.1, (lat < 0 ? -lat : lat) + (f3 - 0.5) * 0.16);
+    if (ice > 0) {
+      r = lerp(r, P.ice[0], ice); g = lerp(g, P.ice[1], ice); b = lerp(b, P.ice[2], ice);
+      water = lerp(water, 0.3, ice); glow *= 1 - ice;
+    }
+  }
+  // 初生：低地熔火（单独的通道，固定为炽热的橙红色）
+  let heat = 0;
+  if (tp.heat > 0.01) {
+    heat = tp.heat * tp.heatK * (S.arch === 'gas' ? 0.3 : smoothstep(0.7, 0.25, h) * (0.3 + 0.7 * smoothstep(0.45, 0.85, f2)));
+    const dk = 1 - 0.45 * tp.heat * tp.heatK;
+    r *= dk; g *= dk; b *= dk;
+  }
+  // 暮年：褪色
+  if (tp.age > 0.01) {
+    const gr = (r + g + b) * 0.3333, a = tp.age * 0.55;
+    r = lerp(r, gr * 0.9, a); g = lerp(g, gr * 0.96, a); b = lerp(b, gr * 1.08, a);
+  }
+  S.r = r; S.g = g; S.b = b; S.water = water; S.glow = glow; S.heat = heat; S.liquid = liquid;
+}
+
+/** 根据当前的时间与混乱度，重建整张地表贴图 */
+function synthesize(pl) {
+  const rec = pl.recipe, F = pl.F, A = ARCH[rec.arch], tp = pl.tp = timeParams(rec, state.time);
+  const c = state.chaos, h = F.h, fo = F.fo, fc = F.fc, wx = F.wx, wy = F.wy, f3 = F.f3, cl = F.cl, clo = F.clo;
+  const amp = 34 * (0.45 + 0.9 * c), det = 0.05 * c, cam = 40 * (0.4 + 0.9 * c);
+  const warp = c > 0.002;
+  // 第一遍：高度 = 有序高度与被扭曲的混沌高度按混乱度混合
+  for (let j = 0; j < TH; j++) {
+    const row = j * TW;
+    for (let i = 0; i < TW; i++) {
+      const k = row + i;
+      let hc = fc[k];
+      if (warp) {
+        let uu = i + wx[k] * amp, vv = j + wy[k] * amp;
+        if (uu < 0) uu += TW; else if (uu >= TW) uu -= TW;
+        if (vv < 0) vv = 0; else if (vv > TH - 1.001) vv = TH - 1.001;
+        const u0 = uu | 0, v0 = vv | 0, fu = uu - u0, fv = vv - v0;
+        const a = v0 * TW + u0, b = v0 * TW + ((u0 + 1) & TMASK), d = a + TW, e = b + TW;
+        hc = (fc[a] + (fc[b] - fc[a]) * fu) * (1 - fv) + (fc[d] + (fc[e] - fc[d]) * fu) * fv;
+      }
+      h[k] = fo[k] + (hc - fo[k]) * c + (f3[k] - 0.5) * det;
+    }
+  }
+  // 第二遍：颜色、法线、云
+  const S = pl.shade;
+  S.pal = rec.pal; S.tp = tp; S.arch = rec.arch; S.F = F;
+  const tA = pl.texA, tB = pl.texB, tC = pl.texC;
+  const bump = A.bump * (0.55 + 0.95 * c) * 3.2;
+  const cloudOn = tp.cloud > 0.01, cov = lerp(0.72, 0.3, tp.cloud);
+  for (let j = 0; j < TH; j++) {
+    const row = j * TW, lat = F.lat[j], jm = (j > 0 ? j - 1 : j) * TW, jp = (j < TH - 1 ? j + 1 : j) * TW;
+    const clat = 1 / Math.max(F.cosLat[j], 0.3);
+    for (let i = 0; i < TW; i++) {
+      const k = row + i, k4 = k << 2;
+      shadeTexel(S, k, h[k], lat);
+      tA[k4] = S.r; tA[k4 + 1] = S.g; tA[k4 + 2] = S.b; tA[k4 + 3] = S.water * 255;
+      const flat = S.liquid ? 0.1 : 1;       // 水面是平的，不随海底起伏
+      const dx = (h[row + ((i + 1) & TMASK)] - h[row + ((i - 1) & TMASK)]) * bump * clat * flat;
+      const dy = (h[jp + i] - h[jm + i]) * bump * flat;
+      tB[k4] = 128 + clamp(dx, -0.85, 0.85) * 127; tB[k4 + 1] = 128 + clamp(dy, -0.85, 0.85) * 127;
+      tB[k4 + 2] = S.glow * 255; tB[k4 + 3] = S.heat * 255;
+      if (cloudOn) {
+        let cv = clo[k];
+        if (warp) {
+          let uu = i + wx[k] * cam, vv = j + wy[k] * cam;
+          if (uu < 0) uu += TW; else if (uu >= TW) uu -= TW;
+          if (vv < 0) vv = 0; else if (vv > TH - 1.001) vv = TH - 1.001;
+          const u0 = uu | 0, v0 = vv | 0, fu = uu - u0, fv = vv - v0;
+          const a = v0 * TW + u0, b = v0 * TW + ((u0 + 1) & TMASK), d = a + TW, e = b + TW;
+          cv += ((cl[a] + (cl[b] - cl[a]) * fu) * (1 - fv) + (cl[d] + (cl[e] - cl[d]) * fu) * fv - cv) * c;
+        }
+        const q = (cv - cov) * 4.2;
+        tC[k] = q <= 0 ? 0 : q >= 1 ? 255 : q * q * (3 - 2 * q) * 255;
+      } else tC[k] = 0;
+    }
+  }
+}
+
+/* ================================================================
+ * 6. 渲染
+ * ================================================================ */
+const view = { W: 2, H: 2, dpr: 1, cx: 0, cy: 0, R: 0, Rbuf: 0, scale: 1, quality: 1, cost: 0, samples: 0, starCount: 300 };
+const G = { u: null, iv: null, fv: null, ndl: null, le: null, ln: null, nz: null, a: null, ring: null };
+const ROT_SPEED = TAU / 150, CLOUD_SPEED = TAU / 105, REVEAL_MS = 620, GATHER_MS = 1100;
+const FONT_SERIF = '"Songti SC","STSong","Noto Serif CJK SC","Source Han Serif SC","SimSun",Georgia,serif';
+const FONT_SANS = '"PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif';
+
+let sky, sctx, stage, markerBtns = [];
+const stars = [], dust = [], starSprites = [];
+const gather = { active: false, t0: 0, doneAt: 0, parts: [], colA: [170, 190, 255], colB: [140, 150, 255] };
+
+function makeSprite(rgb) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 48;
+  const g = c.getContext('2d'), grd = g.createRadialGradient(24, 24, 0, 24, 24, 24);
+  grd.addColorStop(0, rgba(rgb, 1)); grd.addColorStop(0.16, rgba(rgb, 0.85)); grd.addColorStop(0.4, rgba(rgb, 0.18)); grd.addColorStop(1, rgba(rgb, 0));
+  g.fillStyle = grd; g.fillRect(0, 0, 48, 48);
+  return c;
+}
+function makeStars() {
+  const rnd = mulberry32(0x57a25);
+  for (let i = 0; i < 640; i++) {
+    const m = rnd();
+    stars.push({ x: rnd(), y: rnd(), r: 0.5 + m * m * 1.5, a: 0.25 + rnd() * 0.6, ph: rnd() * TAU, sp: 0.3 + rnd() * 0.9, big: m > 0.93, tint: rnd() });
+  }
+  starSprites.push(makeSprite([255, 255, 255]), makeSprite([205, 222, 255]), makeSprite([255, 232, 205]));
+}
+function makeDust() {
+  const rnd = mulberry32(0xd057);
+  for (let i = 0; i < 80; i++) {
+    dust.push({ x: rnd(), y: rnd(), vx: (rnd() - 0.5) * 0.006, vy: (rnd() - 0.5) * 0.004 - 0.001, r: 0.5 + rnd() * 1.1, a: 0.12 + rnd() * 0.3, front: i % 5 === 0 });
+  }
+}
+
+/** 背景星云：既写进 CSS，也用于导出图片 */
+function backdropSpec() {
+  const pl = state.planet;
+  if (!pl) return { blobs: [{ x: 0.2, y: 0.26, r: 0.6, c: [70, 80, 170], a: 0.2 }, { x: 0.82, y: 0.72, r: 0.66, c: [90, 60, 150], a: 0.16 }, { x: 0.62, y: 0.14, r: 0.44, c: [40, 90, 150], a: 0.12 }] };
+  const P = pl.recipe.pal;
+  return { blobs: [
+    { x: 0.22, y: 0.28, r: 0.6, c: mix3(P.atmo, [60, 60, 140], 0.5), a: 0.2 },
+    { x: 0.8, y: 0.72, r: 0.66, c: mix3(P.glow, [80, 60, 160], 0.55), a: 0.15 },
+    { x: 0.62, y: 0.16, r: 0.46, c: mix3(P.deep, [40, 60, 120], 0.5), a: 0.16 },
+  ] };
+}
+function applyBackdropCSS(spec) {
+  const els = $('backdrop').children;
+  spec.blobs.forEach((b, i) => {
+    const el = els[i];
+    el.style.opacity = '0';
+    requestAnimationFrame(() => {
+      el.style.left = (b.x - b.r / 2) * 100 + '%'; el.style.top = (b.y - b.r / 2) * 100 + '%';
+      el.style.width = el.style.height = b.r * 100 + '%';
+      el.style.background = `radial-gradient(closest-side,${rgba(b.c, b.a)},${rgba(b.c, 0)})`;
+      el.style.opacity = '1';
+    });
+  });
+}
+function paintBackdrop(g, W, H) {
+  const grd = g.createRadialGradient(W * 0.5, H * 0.42, 0, W * 0.5, H * 0.42, Math.hypot(W, H) * 0.6);
+  grd.addColorStop(0, '#0d1230'); grd.addColorStop(0.45, '#070a1c'); grd.addColorStop(1, '#03040b');
+  g.fillStyle = grd; g.fillRect(0, 0, W, H);
+  for (const b of backdropSpec().blobs) {
+    const x = b.x * W, y = b.y * H, r = (b.r * W) / 2, g2 = g.createRadialGradient(x, y, 0, x, y, r);
+    g2.addColorStop(0, rgba(b.c, b.a)); g2.addColorStop(1, rgba(b.c, 0));
+    g.fillStyle = g2; g.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  const v = g.createRadialGradient(W * 0.5, H * 0.48, Math.min(W, H) * 0.45, W * 0.5, H * 0.48, Math.hypot(W, H) * 0.62);
+  v.addColorStop(0, 'rgba(1,2,8,0)'); v.addColorStop(1, 'rgba(1,2,8,0.6)');
+  g.fillStyle = v; g.fillRect(0, 0, W, H);
+}
+
+/** 根据舞台区域决定星球的位置与大小 */
+function placeStage(rec) {
+  const r = stage.getBoundingClientRect();
+  const outer = rec.rings ? rec.rings.rOut : 1.12;
+  const needH = 2 + (rec.rings ? outer * rec.rings.k * 1.8 : 0) + 0.3;
+  const Rcss = Math.max(44, Math.min(r.width / (outer * 2 + 0.1), r.height / needH) * rec.size);
+  view.dpr = Math.min(window.devicePixelRatio || 1, 2);
+  view.cx = (r.left + r.width / 2) * view.dpr; view.cy = (r.top + r.height / 2) * view.dpr;
+  view.R = Rcss * view.dpr;
+  view.Rbuf = Math.max(40, Math.round(Math.min(view.R, 300) * view.quality));
+  view.scale = view.R / view.Rbuf;
+}
+/** 为每个像素预存球面几何（位置、朝向、光照基），之后每帧只需查表 */
+function layoutPlanet() {
+  const pl = state.planet;
+  if (!pl) return;
+  placeStage(pl.recipe);
+  buildGeometry(pl);
+  state.dirty = true;
+}
+function buildGeometry(pl) {
+  const R = view.Rbuf, S = 2 * R + 2, c = R + 1, N = S * S, rec = pl.recipe;
+  pl.S = S; pl.canvas.width = pl.canvas.height = S;
+  pl.img = pl.ctx.createImageData(S, S); pl.buf32 = new Uint32Array(pl.img.data.buffer);
+  G.u = new Float32Array(N); G.iv = new Uint16Array(N); G.fv = new Uint8Array(N);
+  G.ndl = new Int8Array(N); G.le = new Int8Array(N); G.ln = new Int8Array(N); G.nz = new Uint8Array(N);
+  G.a = new Uint8Array(N); G.ring = new Uint8Array(N);
+  const { N: Ax, F: Fv, X: Xv } = rec.basis, L = rec.L, rings = rec.rings;
+  const ldotA = L[0] * Ax[0] + L[1] * Ax[1] + L[2] * Ax[2];
+  const ringOn = rings && Math.abs(ldotA) > 0.04, ringSpan = ringOn ? 254 / (rings.rOut - rings.rIn) : 0;
+  for (let y = 0; y < S; y++) {
+    const ny = (y - c) / R;
+    for (let x = 0; x < S; x++) {
+      const nx = (x - c) / R, r2 = nx * nx + ny * ny, p = y * S + x;
+      const cov = (1 - Math.sqrt(r2)) * R + 0.5;
+      if (cov <= 0) continue;
+      const nz = Math.sqrt(Math.max(0, 1 - r2));
+      const lat = Math.asin(clamp(nx * Ax[0] + ny * Ax[1] + nz * Ax[2], -1, 1));
+      const lon = Math.atan2(nx * Xv[0] + ny * Xv[1] + nz * Xv[2], nx * Fv[0] + ny * Fv[1] + nz * Fv[2]);
+      let u = (lon / TAU + 0.5) * TW; u -= Math.floor(u / TW) * TW;
+      const v = clamp((0.5 - lat / Math.PI) * TH - 0.5, 0, TH - 1.001), iv = v | 0;
+      G.u[p] = u; G.iv[p] = iv; G.fv[p] = Math.round((v - iv) * 255);
+      G.nz[p] = Math.round(nz * 255); G.a[p] = Math.round(clamp(cov, 0, 1) * 255);
+      // 切向基：东向 E、北向 Nn
+      const cl = Math.cos(lat), sl = Math.sin(lat), co = Math.cos(lon), so = Math.sin(lon);
+      const Ex = Fv[0] * co + Xv[0] * so, Ey = Fv[1] * co + Xv[1] * so, Ez = Fv[2] * co + Xv[2] * so;
+      G.ndl[p] = Math.round(clamp(nx * L[0] + ny * L[1] + nz * L[2], -1, 1) * 127);
+      G.le[p] = Math.round(clamp(Ex * L[0] + Ey * L[1] + Ez * L[2], -1, 1) * 127);
+      G.ln[p] = Math.round(clamp((Ax[0] * cl - Ex * sl) * L[0] + (Ax[1] * cl - Ey * sl) * L[1] + (Ax[2] * cl - Ez * sl) * L[2], -1, 1) * 127);
+      // 环投在星球表面的影子
+      if (ringOn) {
+        const s = -(nx * Ax[0] + ny * Ax[1] + nz * Ax[2]) / ldotA;
+        if (s > 0) {
+          const qx = nx + s * L[0], qy = ny + s * L[1], qz = nz + s * L[2];
+          const q = Math.round((Math.sqrt(qx * qx + qy * qy + qz * qz) - rings.rIn) * ringSpan) + 1;
+          if (q >= 1 && q <= 255) G.ring[p] = q;
+        }
+      }
+    }
+  }
+}
+
+/** 逐像素给星球着色：采样地表贴图并计算光照 */
+function shadePlanet(pl) {
+  const R = view.Rbuf, S = pl.S, c = R + 1, out = pl.buf32;
+  const A32 = pl.texA32, B32 = pl.texB32, C = pl.texC, tp = pl.tp;
+  const gU = G.u, gIv = G.iv, gFv = G.fv, gNdl = G.ndl, gLe = G.le, gLn = G.ln, gNz = G.nz, gA = G.a, gRing = G.ring;
+  const rotU = (1 - (((state.rot / TAU) % 1) + 1) % 1) * TW;
+  const cloudU = rotU + ((((state.cloudRot / TAU) % 1) + 1) % 1) * TW;
+  const lr = tp.lr, lg = tp.lg, lb = tp.lb, amb = tp.amb;
+  const K1 = 1 / 127, K2 = 1 / 255;
+  const gr = tp.glowCol[0] * K2 * tp.glowK, gg = tp.glowCol[1] * K2 * tp.glowK, gb = tp.glowCol[2] * K2 * tp.glowK;
+  const ar = tp.atmoCol[0] * tp.atmoStr, ag = tp.atmoCol[1] * tp.atmoStr, ab = tp.atmoCol[2] * tp.atmoStr;
+  const cR = tp.cloudCol[0], cG = tp.cloudCol[1], cB = tp.cloudCol[2];
+  const cloudK = tp.cloud > 0.01 ? 0.92 / 255 : 0;
+  const specP = tp.spec, specN = tp.specN, ringLUT = pl.recipe.rings ? pl.recipe.rings.lut : null;
+  for (let y = 0; y < S; y++) {
+    const dy = y - c, half2 = (R + 0.5) * (R + 0.5) - dy * dy;
+    if (half2 <= 0) continue;
+    const half = Math.sqrt(half2);
+    let x0 = Math.ceil(c - half), x1 = Math.floor(c + half);
+    if (x0 < 0) x0 = 0;
+    if (x1 > S - 1) x1 = S - 1;
+    let p = y * S + x0;
+    for (let x = x0; x <= x1; x++, p++) {
+      const a = gA[p];
+      if (a === 0) continue;
+      const uu = gU[p] + rotU;
+      let iu = uu | 0;
+      const fu = uu - iu;
+      iu &= TMASK;
+      const row = gIv[p] * TW, a00 = row + iu, a10 = row + ((iu + 1) & TMASK), a01 = a00 + TW, a11 = a10 + TW;
+      const fv = gFv[p] * K2, w00 = (1 - fu) * (1 - fv), w10 = fu * (1 - fv), w01 = (1 - fu) * fv, w11 = fu * fv;
+      const c00 = A32[a00], c10 = A32[a10], c01 = A32[a01], c11 = A32[a11];
+      const r = (c00 & 255) * w00 + (c10 & 255) * w10 + (c01 & 255) * w01 + (c11 & 255) * w11;
+      const g = ((c00 >> 8) & 255) * w00 + ((c10 >> 8) & 255) * w10 + ((c01 >> 8) & 255) * w01 + ((c11 >> 8) & 255) * w11;
+      const b = ((c00 >> 16) & 255) * w00 + ((c10 >> 16) & 255) * w10 + ((c01 >> 16) & 255) * w01 + ((c11 >> 16) & 255) * w11;
+      const water = ((c00 >>> 24) * w00 + (c10 >>> 24) * w10 + (c01 >>> 24) * w01 + (c11 >>> 24) * w11) * K2;
+      const n00 = B32[a00], n10 = B32[a10], n01 = B32[a01], n11 = B32[a11];
+      const bx = ((n00 & 255) * w00 + (n10 & 255) * w10 + (n01 & 255) * w01 + (n11 & 255) * w11) * K1 - 1;
+      const by = (((n00 >> 8) & 255) * w00 + ((n10 >> 8) & 255) * w10 + ((n01 >> 8) & 255) * w01 + ((n11 >> 8) & 255) * w11) * K1 - 1;
+      const glow = ((n00 >> 16) & 255) * w00 + ((n10 >> 16) & 255) * w10 + ((n01 >> 16) & 255) * w01 + ((n11 >> 16) & 255) * w11;
+      const nz = gNz[p] * K2;
+      const d = gNdl[p] * K1 - bx * gLe[p] * K1 + by * gLn[p] * K1;
+      let t = (d + 0.14) * 0.86;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const dif = t * t * (3 - 2 * t);
+      let shade = 1;
+      const rg = gRing[p];
+      if (rg) shade = 1 - ringLUT[rg] * K2 * 0.62;
+      const lit = (amb + dif) * shade;
+      let cr = r * lit * lr, cg = g * lit * lg, cb = b * lit * lb;
+      if (water > 0.02) {
+        let nh = (d + nz) * specN;
+        if (nh > 0) {
+          if (nh > 1) nh = 1;
+          nh *= nh; nh *= nh; nh *= nh; nh *= nh; nh *= nh;
+          const sp = nh * water * specP * shade;
+          cr += sp * lr; cg += sp * lg; cb += sp * lb;
+        }
+      }
+      // 自发光与熔火：按屏幕方式叠加，不会过曝成白色
+      const gl = glow * K2 * (0.22 + 0.78 * (1 - dif));
+      cr += (255 - cr) * gl * gr; cg += (255 - cg) * gl * gg; cb += (255 - cb) * gl * gb;
+      const heat = ((n00 >>> 24) * w00 + (n10 >>> 24) * w10 + (n01 >>> 24) * w01 + (n11 >>> 24) * w11) * K2 * (0.45 + 0.55 * (1 - dif));
+      if (heat > 0.004) { cr += (255 - cr) * heat; cg += (255 - cg) * heat * 0.5; cb += (255 - cb) * heat * 0.16; }
+      if (cloudK > 0) {
+        const u2 = gU[p] + cloudU;
+        let iu2 = u2 | 0;
+        const fu2 = u2 - iu2;
+        iu2 &= TMASK;
+        const b00 = row + iu2, b10 = row + ((iu2 + 1) & TMASK), b01 = b00 + TW, b11 = b10 + TW;
+        const ca = (C[b00] * (1 - fu2) * (1 - fv) + C[b10] * fu2 * (1 - fv) + C[b01] * (1 - fu2) * fv + C[b11] * fu2 * fv) * cloudK;
+        if (ca > 0.004) {
+          const cl = (amb + dif * 0.92 + 0.04) * shade;
+          cr += (cR * cl * lr - cr) * ca; cg += (cG * cl * lg - cg) * ca; cb += (cB * cl * lb - cb) * ca;
+        }
+      }
+      const rim = 1 - nz, rim2 = rim * rim, at = rim2 * (0.3 + 0.7 * dif) + rim2 * rim * 0.6, limb = 0.62 + 0.38 * nz;
+      cr = cr * limb + at * ar; cg = cg * limb + at * ag; cb = cb * limb + at * ab;
+      out[p] = (a << 24) | ((cb > 255 ? 255 : cb | 0) << 16) | ((cg > 255 ? 255 : cg | 0) << 8) | (cr > 255 ? 255 : cr | 0);
+    }
+  }
+  pl.ctx.putImageData(pl.img, 0, 0);
+}
+
+function drawStars(g, t) {
+  const W = view.W, H = view.H, d = view.dpr, n = view.starCount, tw = state.motion;
+  g.fillStyle = '#fff';
+  for (let i = 0; i < n; i++) {
+    const s = stars[i];
+    g.globalAlpha = s.a * (tw ? 0.84 + 0.16 * Math.sin(t * s.sp + s.ph) : 1);
+    const x = s.x * W, y = s.y * H;
+    if (s.big) {
+      const r = s.r * d * 3.2;
+      g.drawImage(starSprites[s.tint < 0.6 ? 0 : s.tint < 0.85 ? 1 : 2], x - r, y - r, r * 2, r * 2);
+    } else {
+      const r = s.r * d;
+      if (r < 1.25) g.fillRect(x - r * 0.5, y - r * 0.5, r, r);
+      else { g.beginPath(); g.arc(x, y, r * 0.55, 0, TAU); g.fill(); }
+    }
+  }
+  g.globalAlpha = 1;
+}
+function drawDust(g, front) {
+  const W = view.W, H = view.H, d = view.dpr, pl = state.planet;
+  g.fillStyle = pl ? rgba(mix3(pl.recipe.pal.ring, [220, 228, 255], 0.5), 1) : 'rgb(205,214,255)';
+  for (const q of dust) {
+    if (q.front !== front) continue;
+    g.globalAlpha = q.a;
+    g.beginPath(); g.arc(q.x * W, q.y * H, q.r * d, 0, TAU); g.fill();
+  }
+  g.globalAlpha = 1;
+}
+function drawOrbits(g, cx, cy, R, front) {
+  const pl = state.planet;
+  if (!pl) return;
+  const d = view.dpr;
+  for (const o of pl.recipe.orbits) {
+    g.save(); g.translate(cx, cy); g.rotate(o.rot);
+    g.beginPath(); g.ellipse(0, 0, o.a * R, o.b * R, 0, front ? 0 : Math.PI, front ? Math.PI : TAU);
+    g.lineWidth = d; g.strokeStyle = o.css; g.stroke();
+    const ang = o.phase + o.speed * state.animT;
+    const mx = Math.cos(ang) * o.a * R, my = Math.sin(ang) * o.b * R, near = Math.sin(ang) >= 0;
+    if (near === front && (near || mx * mx + my * my > R * R * 1.03)) {
+      const r = o.moon * d * (near ? 1 : 0.8);
+      g.fillStyle = rgba(o.col, 0.2); g.beginPath(); g.arc(mx, my, r * 2.6, 0, TAU); g.fill();
+      g.fillStyle = rgba(o.col, 1); g.beginPath(); g.arc(mx, my, r, 0, TAU); g.fill();
+    }
+    g.restore();
+  }
+}
+function drawRings(g, cx, cy, R, pl, front) {
+  const rings = pl.recipe.rings;
+  if (!rings) return;
+  g.save(); g.translate(cx, cy); g.rotate(rings.roll); g.scale(1, rings.k);
+  g.lineCap = 'butt';
+  const a0 = front ? 0 : Math.PI, phi = rings.shadowPhi;
+  let dashed = false;
+  for (const b of rings.bands) {
+    g.beginPath(); g.arc(0, 0, b.r * R, a0, a0 + Math.PI);
+    g.lineWidth = b.w * R; g.strokeStyle = b.css;
+    if (b.dash) { g.setLineDash(b.dash.map((v) => v * R)); g.lineDashOffset = b.dashOffset * R; dashed = true; }
+    else if (dashed) { g.setLineDash([]); g.lineDashOffset = 0; dashed = false; }
+    g.stroke();
+    // 星球投在环上的影子：只画落在这一半环上的那一段
+    const al = Math.asin(Math.min(1, 1 / b.r)), lo = phi - al, hi = phi + al;
+    const s0 = front ? Math.max(lo, 0) : Math.max(lo, -Math.PI), s1 = front ? Math.min(hi, Math.PI) : Math.min(hi, 0);
+    if (s1 > s0) {
+      g.beginPath(); g.arc(0, 0, b.r * R, s0, s1);
+      g.strokeStyle = `rgba(2,3,10,${(0.35 + b.a * 0.45).toFixed(3)})`;
+      g.stroke();
+    }
+  }
+  g.restore();
+}
+function drawHalo(g, cx, cy, R, pl) {
+  const tp = pl.tp, s = tp.atmoStr;
+  if (s < 0.02) return;
+  const L = pl.recipe.L, col = tp.atmoCol;
+  g.save(); g.globalCompositeOperation = 'lighter';
+  for (let pass = 0; pass < 2; pass++) {
+    const ox = pass ? L[0] * R * 0.16 : 0, oy = pass ? L[1] * R * 0.16 : 0, a = s * (pass ? 0.5 : 0.3);
+    const grd = g.createRadialGradient(cx + ox, cy + oy, R * 0.86, cx + ox, cy + oy, R * 1.36);
+    grd.addColorStop(0, rgba(col, 0)); grd.addColorStop(0.32, rgba(col, a)); grd.addColorStop(0.55, rgba(col, a * 0.38)); grd.addColorStop(1, rgba(col, 0));
+    g.fillStyle = grd; g.beginPath(); g.arc(cx + ox, cy + oy, R * 1.36, 0, TAU); g.fill();
+  }
+  g.restore();
+}
+function drawGlyph(g, fam, u) {
+  switch (fam) {
+    case 'flora':
+      g.beginPath(); g.moveTo(0, u * 0.9); g.lineTo(0, -u * 0.1);
+      g.moveTo(0, u * 0.35); g.quadraticCurveTo(-u * 0.95, u * 0.1, -u * 0.75, -u * 0.5); g.quadraticCurveTo(-u * 0.1, -u * 0.3, 0, u * 0.35);
+      g.moveTo(0, u * 0.35); g.quadraticCurveTo(u * 0.95, u * 0.1, u * 0.75, -u * 0.5); g.quadraticCurveTo(u * 0.1, -u * 0.3, 0, u * 0.35);
+      g.stroke();
+      g.beginPath(); g.arc(0, -u * 0.6, u * 0.22, 0, TAU); g.fill();
+      break;
+    case 'fauna':
+      g.beginPath(); g.ellipse(0, u * 0.35, u * 0.78, u * 0.5, 0, 0, TAU); g.fill();
+      g.beginPath(); g.moveTo(-u * 0.6, -u * 0.02); g.lineTo(-u * 0.72, -u * 0.95); g.lineTo(-u * 0.2, -u * 0.2); g.closePath(); g.fill();
+      g.beginPath(); g.moveTo(u * 0.6, -u * 0.02); g.lineTo(u * 0.72, -u * 0.95); g.lineTo(u * 0.2, -u * 0.2); g.closePath(); g.fill();
+      g.fillStyle = 'rgba(6,8,22,0.9)'; g.beginPath(); g.arc(u * 0.3, u * 0.22, u * 0.1, 0, TAU); g.fill();
+      break;
+    case 'aquatic':
+      g.beginPath(); g.arc(0, -u * 0.1, u * 0.78, Math.PI, 0); g.closePath(); g.fill();
+      g.beginPath();
+      for (const x of [-0.45, 0, 0.45]) { g.moveTo(u * x, -u * 0.1); g.quadraticCurveTo(u * (x + 0.18), u * 0.4, u * (x - 0.08), u * 0.9); }
+      g.stroke();
+      break;
+    case 'avian':
+      g.beginPath(); g.moveTo(-u, -u * 0.2); g.quadraticCurveTo(-u * 0.45, -u * 0.95, 0, -u * 0.05);
+      g.quadraticCurveTo(u * 0.45, -u * 0.95, u, -u * 0.2); g.moveTo(0, -u * 0.05); g.lineTo(0, u * 0.6); g.stroke();
+      break;
+    case 'luminous':
+      g.beginPath(); g.arc(0, 0, u * 0.24, 0, TAU); g.fill();
+      g.beginPath();
+      for (let i = 0; i < 6; i++) { const a = (i / 6) * TAU, x = Math.cos(a) * u * 0.72, y = Math.sin(a) * u * 0.72; g.moveTo(x + u * 0.12, y); g.arc(x, y, u * 0.12, 0, TAU); }
+      g.fill();
+      break;
+    case 'crystal':
+      g.beginPath(); g.moveTo(0, -u); g.lineTo(u * 0.62, -u * 0.3); g.lineTo(u * 0.4, u * 0.85); g.lineTo(-u * 0.4, u * 0.85); g.lineTo(-u * 0.62, -u * 0.3); g.closePath(); g.stroke();
+      g.beginPath(); g.moveTo(0, -u); g.lineTo(0, u * 0.85); g.moveTo(-u * 0.62, -u * 0.3); g.lineTo(u * 0.62, -u * 0.3); g.stroke();
+      break;
+    case 'machine':
+      g.beginPath(); g.moveTo(-u * 0.55, -u * 0.2); g.lineTo(0, -u * 0.95); g.lineTo(u * 0.55, -u * 0.2); g.closePath(); g.fill();
+      g.beginPath(); g.rect(-u * 0.36, -u * 0.08, u * 0.72, u * 0.95); g.fill();
+      g.fillStyle = 'rgba(6,8,22,0.9)'; g.fillRect(-u * 0.12, u * 0.25, u * 0.24, u * 0.3);
+      break;
+    default:
+      g.beginPath(); g.moveTo(0, -u); g.lineTo(u * 0.24, -u * 0.24); g.lineTo(u, 0); g.lineTo(u * 0.24, u * 0.24);
+      g.lineTo(0, u); g.lineTo(-u * 0.24, u * 0.24); g.lineTo(-u, 0); g.lineTo(-u * 0.24, -u * 0.24); g.closePath(); g.fill();
+  }
+}
+function drawMarker(g, x, y, s, life, alpha, sel, hov, st) {
+  const col = life.color;
+  g.save(); g.translate(x, y); g.globalAlpha = alpha;
+  g.beginPath(); g.arc(0, 0, s, 0, TAU); g.fillStyle = 'rgba(6,8,22,0.66)'; g.fill();
+  g.lineWidth = Math.max(1, s * 0.12); g.strokeStyle = rgba(col, 0.95);
+  if (st === 2) g.setLineDash([s * 0.34, s * 0.3]);
+  g.stroke(); g.setLineDash([]);
+  if (sel || hov) {
+    g.beginPath(); g.arc(0, 0, s * (sel ? 1.55 : 1.4), 0, TAU);
+    g.strokeStyle = rgba(col, sel ? 0.8 : 0.45); g.lineWidth = Math.max(1, s * 0.09); g.stroke();
+  }
+  if (sel) { g.beginPath(); g.arc(0, 0, s * 2.0, 0, TAU); g.strokeStyle = rgba(col, 0.3); g.lineWidth = Math.max(1, s * 0.07); g.stroke(); }
+  g.strokeStyle = g.fillStyle = rgba(mix3(col, [255, 255, 255], 0.62), 1);
+  g.lineWidth = Math.max(1, s * 0.14); g.lineCap = 'round'; g.lineJoin = 'round';
+  drawGlyph(g, life.fam, s * 0.5);
+  g.restore();
+}
+const sph = (lon, lat) => [Math.cos(lat) * Math.sin(lon), Math.sin(lat), Math.cos(lat) * Math.cos(lon)];
+/** 生命在星球坐标系里的位置：有序位置与混沌位置按混乱度做球面插值 */
+function lifeVector(life) {
+  const c = state.chaos, o = sph(life.lonO, life.latO), q = sph(life.lonC, life.latC);
+  const th = Math.acos(clamp(o[0] * q[0] + o[1] * q[1] + o[2] * q[2], -1, 1)), s = Math.sin(th);
+  if (s < 1e-4) return o;
+  const a = Math.sin((1 - c) * th) / s, b = Math.sin(c * th) / s;
+  return [o[0] * a + q[0] * b, o[1] * a + q[1] * b, o[2] * a + q[2] * b];
+}
+function updateLifePositions(pl) {
+  const B = pl.recipe.basis, cr = Math.cos(state.rot), sr = Math.sin(state.rot), R = view.R;
+  pl.lifePos = pl.recipe.lives.map((life) => {
+    const v = lifeVector(life);
+    const nx = (B.X[0] * cr - B.F[0] * sr) * v[0] + B.N[0] * v[1] + (B.F[0] * cr + B.X[0] * sr) * v[2];
+    const ny = (B.X[1] * cr - B.F[1] * sr) * v[0] + B.N[1] * v[1] + (B.F[1] * cr + B.X[1] * sr) * v[2];
+    const nz = (B.X[2] * cr - B.F[2] * sr) * v[0] + B.N[2] * v[1] + (B.F[2] * cr + B.X[2] * sr) * v[2];
+    return { x: view.cx + nx * R, y: view.cy + ny * R, z: nz, lon: Math.atan2(v[0], v[2]) };
+  });
+}
+function drawMarkers(g, cx, cy, R, pl, alpha) {
+  const lives = pl.recipe.lives;
+  for (let i = 0; i < lives.length; i++) {
+    const life = lives[i], pos = pl.lifePos[i], st = lifeState(life, state.time);
+    if (!pos || st === 0 || pos.z < 0.08) continue;
+    const sel = i === state.selected, hov = i === state.hover;
+    const s = Math.max(R * 0.062, 9 * view.dpr) * (0.62 + 0.38 * pos.z) * (sel ? 1.2 : hov ? 1.1 : 1);
+    drawMarker(g, pos.x, pos.y, s, life, smoothstep(0.08, 0.3, pos.z) * (st === 2 ? 0.55 : 1) * alpha, sel, hov, st);
+  }
+}
+function drawPlanetGroup(g, pl, alpha) {
+  const { cx, cy, R } = view;
+  drawOrbits(g, cx, cy, R, false);
+  drawRings(g, cx, cy, R, pl, false);
+  drawHalo(g, cx, cy, R, pl);
+  g.globalAlpha = alpha;
+  g.drawImage(pl.canvas, cx - R - view.scale, cy - R - view.scale, pl.S * view.scale, pl.S * view.scale);
+  g.globalAlpha = 1;
+  drawRings(g, cx, cy, R, pl, true);
+  drawOrbits(g, cx, cy, R, true);
+  if (pl === state.planet) drawMarkers(g, cx, cy, R, pl, alpha);
+}
+function drawRevealFlash(g, now) {
+  const e = clamp((now - state.revealAt) / 760, 0, 1);
+  if (e >= 1 || !state.planet) return;
+  const { cx, cy, R } = view;
+  g.save(); g.globalCompositeOperation = 'lighter';
+  g.strokeStyle = rgba(state.planet.recipe.pal.atmo, (1 - e) * (1 - e) * 0.5);
+  g.lineWidth = 1.5 * view.dpr;
+  g.beginPath(); g.arc(cx, cy, R * (1.02 + 0.5 * (1 - Math.pow(1 - e, 3))), 0, TAU); g.stroke();
+  g.restore();
+}
+
+/** 生成时的聚合动画：星尘不断从远处旋入中心，生成完成时收拢成星球 */
+function startGather(colA, colB) {
+  const rnd = mulberry32(0xabc123);
+  gather.active = true; gather.t0 = performance.now(); gather.doneAt = 0;
+  gather.colA = colA; gather.colB = colB;
+  gather.parts = [];
+  for (let i = 0; i < 170; i++) {
+    gather.parts.push({ a: rnd() * TAU, r: 1.1 + rnd() * 2.3, sw: 1.6 + rnd() * 2.2, per: 1.3 + rnd() * 1.5, ph: rnd(), sz: 0.6 + rnd() * 1.5, k: rnd() });
+  }
+}
+function drawGather(g, now) {
+  if (!gather.active) return;
+  const el = (now - gather.t0) / 1000;
+  let k = 1;
+  if (gather.doneAt) { k = 1 - clamp((now - gather.doneAt) / 220, 0, 1); if (k <= 0) { gather.active = false; return; } }
+  const { cx, cy, R } = view, d = view.dpr, grow = smoothstep(0, 0.45, el);
+  g.save(); g.globalCompositeOperation = 'lighter';
+  for (const q of gather.parts) {
+    const u = (el / q.per + q.ph) % 1;
+    const rad = R * (0.1 + q.r * (1 - u)) * k, ang = q.a + q.sw * u + el * 0.22;
+    g.globalAlpha = smoothstep(0, 0.18, u) * (1 - smoothstep(0.7, 1, u)) * 0.85 * grow;
+    g.fillStyle = q.k < 0.5 ? rgba(gather.colA, 1) : rgba(gather.colB, 1);
+    g.beginPath(); g.arc(cx + Math.cos(ang) * rad, cy + Math.sin(ang) * rad * 0.74, q.sz * d * (0.7 + 0.5 * (1 - u)), 0, TAU); g.fill();
+  }
+  const core = smoothstep(0.15, 1, el) * k;
+  if (core > 0.01) {
+    const grd = g.createRadialGradient(cx, cy, 0, cx, cy, R * 1.25);
+    grd.addColorStop(0, rgba(gather.colB, 0.5 * core)); grd.addColorStop(0.5, rgba(gather.colA, 0.16 * core)); grd.addColorStop(1, rgba(gather.colA, 0));
+    g.globalAlpha = 1; g.fillStyle = grd; g.beginPath(); g.arc(cx, cy, R * 1.25, 0, TAU); g.fill();
+  }
+  g.restore();
+}
+
+/** 场景绘制（实时画面与导出图片共用） */
+function drawScene(g, now) {
+  drawStars(g, now / 1000);
+  drawDust(g, false);
+  const old = state.dying ? state.dying.planet : null;
+  if (old) {
+    const a = 1 - smoothstep(0, 1, (now - state.dying.t0) / 280);
+    if (a > 0.004) drawPlanetGroup(g, old, a);
+  }
+  const pl = state.planet;
+  if (pl && state.phase === 'ready') {
+    let a = 1;
+    if (state.revealAt) { a = smoothstep(0, 1, (now - state.revealAt) / REVEAL_MS); if (a >= 1) state.revealAt = 0; }
+    if (a > 0.004) {
+      shadePlanet(pl);
+      updateLifePositions(pl);
+      drawPlanetGroup(g, pl, a);
+    }
+    if (state.revealAt) drawRevealFlash(g, now);
+  }
+  drawDust(g, true);
+}
+function updateMarkerButtons() {
+  const pl = state.planet, ready = pl && state.phase === 'ready';
+  for (let i = 0; i < markerBtns.length; i++) {
+    const btn = markerBtns[i], pos = ready ? pl.lifePos[i] : null;
+    const show = !!pos && lifeState(pl.recipe.lives[i], state.time) !== 0 && pos.z > 0.08;
+    if (show) btn.style.transform = `translate(${(pos.x / view.dpr).toFixed(1)}px,${(pos.y / view.dpr).toFixed(1)}px)`;
+    if (btn._shown !== show) { btn.hidden = !show; btn._shown = show; }
+  }
+}
+function render(now) {
+  sctx.setTransform(1, 0, 0, 1, 0, 0);
+  sctx.globalAlpha = 1; sctx.globalCompositeOperation = 'source-over';
+  sctx.clearRect(0, 0, view.W, view.H);
+  drawScene(sctx, now);
+  drawGather(sctx, now);
+  updateMarkerButtons();
+}
+function resize() {
+  view.dpr = Math.min(window.devicePixelRatio || 1, 2);
+  view.W = Math.max(2, Math.round(window.innerWidth * view.dpr));
+  view.H = Math.max(2, Math.round(window.innerHeight * view.dpr));
+  sky.width = view.W; sky.height = view.H;
+  view.starCount = clamp(Math.round((view.W * view.H) / (view.dpr * view.dpr) / 3400), 120, 640);
+  layoutPlanet();
+  state.dirty = true;
+}
+
+/* ================================================================
+ * 7. 状态与界面
+ * ================================================================ */
+const DEFAULTS = { time: 0.6, chaos: 0.4 };
+const state = {
+  phase: 'intro',            // intro | busy | ready
+  stageOpen: false,          // 舞台是否已展开（开始生成后即展开，重置后收起）
+  planet: null, dying: null,
+  text: '', variant: 0, time: DEFAULTS.time, chaos: DEFAULTS.chaos,
+  name: '', nameEdited: false, selected: -1, hover: -1,
+  rot: 0.8, cloudRot: 0, animT: 0, dragging: false,
+  paused: false, motion: true, revealAt: 0, surfaceDirty: false, dirty: true,
+};
+let genToken = 0, rafId = 0, lastNow = 0, layoutPending = false, composing = false, storageOK = false;
+let app, form, sentence, counter, formMsg, examples, nameInput, originText, traitsList, whyText, lifeList, lifeCard, srLive;
+let timeInput, timeOut, chaosInput, chaosOut, btnGenerate, btnReimagine, btnSave, btnExport, btnPause, btnClear, confirmBox, btnClearYes, btnClearNo, statusEl, storageNote, confirmText;
+let accountBox, authDialog, authForm, authTitle, authNote, authUser, authPass, authMsg, authSubmit, authSwitch, authCancel;
+let planetsDialog, planetList, planetsMsg, planetsClose, btnShare, sharedBar, sharedText;
+
+function cacheDom() {
+  app = $('app'); sky = $('sky'); sctx = sky.getContext('2d'); stage = $('stage');
+  form = $('form'); sentence = $('sentence'); counter = $('counter'); formMsg = $('formMsg'); examples = $('examples');
+  nameInput = $('planetName'); originText = $('originText'); traitsList = $('traits'); whyText = $('recipeWhy');
+  lifeList = $('lifeList'); lifeCard = $('lifeCard'); srLive = $('srLive');
+  timeInput = $('time'); timeOut = $('timeOut'); chaosInput = $('chaos'); chaosOut = $('chaosOut');
+  btnGenerate = $('btnGenerate'); btnReimagine = $('btnReimagine'); btnSave = $('btnSave'); btnExport = $('btnExport');
+  btnPause = $('btnPause'); btnClear = $('btnClear'); confirmBox = $('confirmBox'); btnClearYes = $('btnClearYes'); btnClearNo = $('btnClearNo');
+  statusEl = $('status'); storageNote = $('storageNote'); confirmText = $('confirmText');
+  accountBox = $('account'); authDialog = $('authDialog'); authForm = $('authForm'); authTitle = $('authTitle'); authNote = $('authNote');
+  authUser = $('authUser'); authPass = $('authPass'); authMsg = $('authMsg'); authSubmit = $('authSubmit'); authSwitch = $('authSwitch'); authCancel = $('authCancel');
+  planetsDialog = $('planetsDialog'); planetList = $('planetList'); planetsMsg = $('planetsMsg'); planetsClose = $('planetsClose');
+  btnShare = $('btnShare'); sharedBar = $('sharedBar'); sharedText = $('sharedText');
+}
+function makeMarkerButtons() {
+  const box = $('markers');
+  for (let i = 0; i < 6; i++) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'marker'; b.tabIndex = -1; b.hidden = true; b.dataset.i = i;
+    b.addEventListener('click', () => selectLife(i, false));
+    b.addEventListener('pointerenter', () => { state.hover = i; invalidate(); });
+    b.addEventListener('pointerleave', () => { if (state.hover === i) { state.hover = -1; invalidate(); } });
+    box.append(b); markerBtns.push(b);
+  }
+}
+function invalidate() { state.dirty = true; if (!rafId) rafId = requestAnimationFrame(frame); }
+
+function frame(now) {
+  rafId = 0;
+  const dt = lastNow ? Math.min(0.05, (now - lastNow) / 1000) : 0.016;
+  lastNow = now;
+  if (layoutPending) { layoutPending = false; resize(); }
+  const animate = state.motion && !state.paused;
+  if (animate) {
+    if (!state.dragging && !state.rotAnim) state.rot += dt * ROT_SPEED;
+    state.cloudRot += dt * CLOUD_SPEED; state.animT += dt;
+    for (const q of dust) {
+      q.x += q.vx * dt; q.y += q.vy * dt;
+      if (q.x < -0.02) q.x += 1.04; else if (q.x > 1.02) q.x -= 1.04;
+      if (q.y < -0.02) q.y += 1.04; else if (q.y > 1.02) q.y -= 1.04;
+    }
+  }
+  if (state.rotAnim) {
+    const e = clamp((now - state.rotAnim.t0) / state.rotAnim.dur, 0, 1), k = 1 - Math.pow(1 - e, 3);
+    state.rot = state.rotAnim.from + (state.rotAnim.to - state.rotAnim.from) * k;
+    if (e >= 1) state.rotAnim = null;
+    state.dirty = true;
+  }
+  const pl = state.planet;
+  if (state.surfaceDirty && pl && state.phase === 'ready') { synthesize(pl); state.surfaceDirty = false; state.dirty = true; }
+  const busy = gather.active || !!state.rotAnim || (pl && state.revealAt > 0) || (state.dying && now - state.dying.t0 < 300);
+  if (state.dirty || animate || busy) {
+    const t0 = performance.now();
+    render(now);
+    state.dirty = false;
+    if (animate && pl && state.phase === 'ready') {
+      // 着色太慢时自动降低星球缓冲区分辨率
+      view.cost += (performance.now() - t0 - view.cost) * 0.08;
+      if (++view.samples >= 45) { view.samples = 0; if (view.cost > 21 && view.quality > 0.55) { view.quality = Math.max(0.5, view.quality * 0.82); layoutPlanet(); } }
+    }
+  }
+  if (animate || busy) invalidate();
+}
+
+function syncPhase() {
+  app.classList.toggle('is-intro', !state.stageOpen);
+  app.classList.toggle('has-planet', state.stageOpen);
+  app.classList.toggle('is-busy', state.phase === 'busy' && !state.planet);
+  app.setAttribute('aria-busy', state.phase === 'busy' ? 'true' : 'false');
+  btnGenerate.disabled = state.phase === 'busy';
+  btnReimagine.disabled = btnSave.disabled = btnShare.disabled = state.phase !== 'ready';
+  updateShareButton();
+}
+function showFormMsg(text, isError) {
+  formMsg.textContent = isError ? '⚠ ' + text : text;
+  formMsg.dataset.kind = isError ? 'err' : 'info';
+}
+function setStatus(text) { statusEl.textContent = text; }
+function updateCounter() { counter.textContent = `${graphemes(sentence.value).length} / ${MAX_CHARS}`; }
+function updateSliderUI() {
+  const tv = Math.round(state.time * 100), cv = Math.round(state.chaos * 100), st = STAGES[stageOf(state.time)];
+  timeOut.textContent = `${st.name} · ${tv}%`;
+  timeInput.setAttribute('aria-valuetext', `演化阶段：${st.name}，${st.desc}，${tv}%`);
+  timeInput.style.setProperty('--fill', tv + '%');
+  chaosOut.textContent = `${cv}%`;
+  chaosInput.setAttribute('aria-valuetext', `混乱度：${cv}%，${cv < 34 ? '地貌整齐，生命成环' : cv < 67 ? '介于有序与混沌之间' : '地貌扭曲，生命散落'}`);
+  chaosInput.style.setProperty('--fill', cv + '%');
+}
+function setSliders(t, c) {
+  state.time = clamp(t, 0, 1); state.chaos = clamp(c, 0, 1);
+  timeInput.value = Math.round(state.time * 100); chaosInput.value = Math.round(state.chaos * 100);
+  updateSliderUI(); state.surfaceDirty = true; invalidate();
+}
+function applyMotionPref() {
+  if (!state.motion) { btnPause.disabled = true; btnPause.textContent = '已按系统设置减少动态'; btnPause.setAttribute('aria-pressed', 'true'); }
+  else { btnPause.disabled = false; btnPause.textContent = state.paused ? '恢复自转' : '暂停自转'; btnPause.setAttribute('aria-pressed', String(state.paused)); }
+}
+
+function makePlanet(rec, F) {
+  const canvas = document.createElement('canvas');
+  const texA = new Uint8ClampedArray(TN * 4), texB = new Uint8ClampedArray(TN * 4);
+  return {
+    recipe: rec, F, canvas, ctx: canvas.getContext('2d'), S: 0, img: null, buf32: null,
+    texA, texA32: new Uint32Array(texA.buffer), texB, texB32: new Uint32Array(texB.buffer), texC: new Uint8Array(TN),
+    shade: {}, tp: null, lifePos: [],
+  };
+}
+
+/** 生成（或重新想象）一颗星球；出错时恢复原状，不让界面卡在“生成中” */
+async function generate(opts) {
+  const token = ++genToken;
+  try {
+    await runGenerate(token, opts);
+  } catch (err) {
+    if (token !== genToken) return;
+    state.dying = null; gather.active = false;
+    state.phase = state.planet ? 'ready' : 'intro';
+    if (!state.planet) state.stageOpen = false;
+    syncPhase();
+    showFormMsg('生成时出了点问题，请换一句话再试。', true);
+    if (state.planet) {
+      // 地表场是共用的，失败后要把原来那颗星球的场补回来
+      try { if (await buildFields(state.planet.recipe, token)) synthesize(state.planet); } catch (e2) { /* 保持现状 */ }
+    }
+    invalidate();
+  }
+}
+async function runGenerate(token, { text, variant, keepName, restore }) {
+  const rec = makeRecipe(analyzeText(text), variant);
+  state.phase = 'busy'; state.stageOpen = true;
+  if (state.planet) state.dying = { planet: state.planet, t0: performance.now() };
+  syncPhase();
+  placeStage(rec);
+  if (state.motion) startGather(rec.pal.glow, rec.pal.atmo);
+  if (!state.planet) showFormMsg('正在凝聚星尘…');
+  else setStatus(variant > 0 ? '正在重新想象…' : '正在凝聚星尘…');
+  invalidate();
+  const ok = await buildFields(rec, token);
+  if (!ok || token !== genToken) return;
+  // 聚合动画至少持续一小段时间，避免一闪而过
+  const remain = GATHER_MS - (performance.now() - gather.t0);
+  if (gather.active && remain > 0) await new Promise((resolve) => setTimeout(resolve, remain));
+  if (token !== genToken) return;
+  const pl = makePlanet(rec, getFields());
+  state.text = text; state.variant = variant; state.planet = pl; state.dying = null;
+  state.selected = -1; state.hover = -1; state.rotAnim = null;
+  if (restore) { state.name = restore.name || rec.name; state.nameEdited = !!restore.nameEdited && !!restore.name; }
+  else if (!keepName || !state.nameEdited) { state.name = rec.name; state.nameEdited = false; }
+  state.phase = 'ready';
+  layoutPlanet();
+  synthesize(pl);
+  state.surfaceDirty = false;
+  renderInfo();
+  syncPhase();
+  applyBackdropCSS(backdropSpec());
+  state.revealAt = state.motion ? performance.now() : 0;
+  gather.doneAt = performance.now();
+  showFormMsg('');
+  setStatus(restore ? '已从本机恢复上次保存的星球。' : variant > 0 ? `已重新想象第 ${variant} 版：地貌、颜色与环带都换了。` : '已根据这句话生成星球。');
+  invalidate();
+}
+
+function renderInfo() {
+  const pl = state.planet;
+  if (!pl) return;
+  const rec = pl.recipe;
+  nameInput.value = state.name;
+  originText.textContent = state.text;
+  traitsList.replaceChildren(...rec.traits.map((t) => { const li = document.createElement('li'); li.textContent = t; return li; }));
+  whyText.textContent = rec.why;
+  lifeList.replaceChildren(...rec.lives.map((life, i) => {
+    const li = document.createElement('li'), b = document.createElement('button');
+    b.type = 'button'; b.className = 'life-btn'; b.dataset.i = i; b.setAttribute('aria-pressed', 'false');
+    const nm = document.createElement('span'); nm.className = 'life-name'; nm.textContent = life.name;
+    const meta = document.createElement('span'); meta.className = 'life-meta';
+    b.append(nm, meta); li.append(b);
+    return li;
+  }));
+  markerBtns.forEach((b, i) => { b.title = rec.lives[i] ? rec.lives[i].name : ''; });
+  renderLifeCard();
+  updateLifeStates();
+  stage.setAttribute('aria-label', `星球视图：${ARCH[rec.arch].label}「${state.name}」。可以左右拖动旋转，生命标记可以点击。`);
+}
+function updateLifeStates() {
+  const pl = state.planet;
+  if (!pl) return;
+  const lives = pl.recipe.lives;
+  for (const b of lifeList.querySelectorAll('.life-btn')) {
+    const i = Number(b.dataset.i);
+    b.setAttribute('aria-pressed', String(i === state.selected));
+    b.querySelector('.life-meta').textContent = `关联「${lives[i].frag}」 · ${LIFE_STATE_TEXT[lifeState(lives[i], state.time)]}`;
+  }
+  const st = lifeCard.querySelector('.life-state');
+  if (st && lives[state.selected]) st.textContent = LIFE_STATE_TEXT[lifeState(lives[state.selected], state.time)];
+}
+function renderLifeCard() {
+  const pl = state.planet, life = pl ? pl.recipe.lives[state.selected] : null;
+  lifeCard.replaceChildren();
+  if (!life) {
+    const p = document.createElement('p'); p.className = 'hint';
+    p.textContent = '点击星球上的光点，或在上面的列表里选择一个生命。';
+    lifeCard.append(p);
+    return;
+  }
+  const h = document.createElement('h4'); h.textContent = life.name;
+  const d = document.createElement('p'); d.textContent = life.desc;
+  const link = document.createElement('p'); link.className = 'link';
+  link.append('关联词：');
+  const mark = document.createElement('mark'); mark.textContent = life.frag; link.append(mark, '　状态：');
+  const st = document.createElement('span'); st.className = 'life-state'; st.textContent = LIFE_STATE_TEXT[lifeState(life, state.time)];
+  link.append(st);
+  lifeCard.append(h, d, link);
+}
+/** 选中一个生命；focus 为真时把星球转到让它正对观察者 */
+function selectLife(i, focus) {
+  const pl = state.planet;
+  if (!pl || state.phase !== 'ready' || !pl.recipe.lives[i]) return;
+  state.selected = i;
+  renderLifeCard();
+  updateLifeStates();
+  const life = pl.recipe.lives[i];
+  srLive.textContent = `已选中：${life.name}。${life.desc} 关联词：${life.frag}。`;
+  if (typeof lifeCard.scrollIntoView === 'function') lifeCard.scrollIntoView({ block: 'nearest' });      // 面板里看不到卡片时把它滚进视野
+  if (focus) {
+    const v = lifeVector(life), target = -Math.atan2(v[0], v[2]);
+    let delta = (target - state.rot) % TAU;
+    if (delta > Math.PI) delta -= TAU; else if (delta < -Math.PI) delta += TAU;
+    if (state.motion) state.rotAnim = { from: state.rot, to: state.rot + delta, t0: performance.now(), dur: 700 };
+    else state.rot += delta;
+  }
+  invalidate();
+}
+
+function onSentenceInput() {
+  if (!composing) {
+    const g = graphemes(sentence.value);
+    if (g.length > MAX_CHARS) { sentence.value = g.slice(0, MAX_CHARS).join(''); showFormMsg(`最多 ${MAX_CHARS} 个字符，已截断多余的部分。`, true); }
+    else if (formMsg.dataset.kind === 'err') showFormMsg('');
+  }
+  updateCounter();
+}
+function onGenerate() {
+  if (state.phase === 'busy') return;
+  const text = cleanText(sentence.value);
+  if (!text) { showFormMsg('先写一句话吧，哪怕只有两个字。', true); sentence.focus(); return; }
+  if (sentence.value !== text) { sentence.value = text; updateCounter(); }
+  if (state.planet && text === state.text && state.variant === 0 && state.phase === 'ready') {
+    setSliders(DEFAULTS.time, DEFAULTS.chaos);
+    setStatus('这句话已经生成过：星球的核心特征保持一致，已把演化阶段和混乱度恢复为默认值。');
+    return;
+  }
+  setSliders(DEFAULTS.time, DEFAULTS.chaos);
+  cloud.currentId = null; cloud.currentKey = '';      // 换了句子：保存时算作一颗新的星球
+  generate({ text, variant: 0, keepName: false });
+}
+function onReimagine() {
+  if (state.phase !== 'ready' || !state.planet) return;
+  cloud.currentId = null; cloud.currentKey = '';      // 重新想象后保存，会多出一颗新版本
+  generate({ text: state.text, variant: state.variant + 1, keepName: true });
+}
+function openConfirm() {
+  confirmText.textContent = cloud.user
+    ? '这会把你当前的画面重置回初始的深空页面。账号里已保存的星球不会被删除，如需删除请到“我的星球”。当前未保存的修改会丢失，且无法撤销。'
+    : '这会删除本机保存的星球，并回到初始的深空页面。当前未保存的画面和输入框内容都会丢失，且无法撤销。';
+  confirmBox.hidden = false; btnClear.setAttribute('aria-expanded', 'true'); btnClearYes.focus();
+}
+function closeConfirm() { confirmBox.hidden = true; btnClear.setAttribute('aria-expanded', 'false'); btnClear.focus(); }
+/** 清空画面，回到初始深空页面 */
+function clearScene() {
+  genToken++;
+  state.planet = null; state.dying = null; state.phase = 'intro'; state.stageOpen = false; state.text = ''; state.variant = 0;
+  state.selected = -1; state.hover = -1; state.name = ''; state.nameEdited = false; state.revealAt = 0; state.rotAnim = null;
+  gather.active = false;
+  sentence.value = ''; updateCounter();
+  setSliders(DEFAULTS.time, DEFAULTS.chaos);
+  confirmBox.hidden = true; btnClear.setAttribute('aria-expanded', 'false');
+  setStatus('');
+  syncPhase();
+  applyBackdropCSS(backdropSpec());
+  invalidate();
+}
+function resetAll() {
+  const wasUser = !!cloud.user;
+  if (!wasUser && storageOK) { try { localStorage.removeItem(STORE_KEY); } catch (e) { /* 忽略 */ } }
+  cloud.currentId = null; cloud.currentKey = '';
+  clearScene();
+  showFormMsg(wasUser ? '已回到初始页面。账号里保存的星球仍然保留。' : storageOK ? '已清除本机保存的星球，并回到初始页面。' : '已回到初始页面。');
+  sentence.focus();
+}
+
+/* ================================================================
+ * 8. 账号、云端保存与分享（未登录时退回本机存储）
+ * ================================================================ */
+const STORE_KEY = 'sentence-planet/v1';
+const cloud = { enabled: /^https?:$/.test(location.protocol), offline: false, user: null, planets: [], max: 20, currentId: null, currentKey: '', shared: false };
+let authMode = 'login';
+const planetKey = (text, variant) => text + '\u0000' + variant;
+const shareUrl = (token) => location.origin + '/s/' + token;
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const button = (text, cls, onClick) => { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', onClick); return b; };
+
+/** 调用后端接口；失败时抛出带中文说明的 Error（status 为 HTTP 状态码） */
+async function api(method, url, body) {
+  let res;
+  try {
+    res = await fetch(url, { method, headers: body === undefined ? undefined : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), credentials: 'same-origin' });
+  } catch (e) { throw new Error('连不上服务器，请检查网络或稍后再试。'); }
+  let data = null;
+  try { data = await res.json(); } catch (e) { /* 不是 JSON */ }
+  if (!res.ok) { const err = new Error((data && data.error) || `请求失败（${res.status}）`); err.status = res.status; throw err; }
+  return data;
+}
+
+function renderAccount() {
+  accountBox.replaceChildren();
+  if (!cloud.enabled) { accountBox.append(el('span', 'account-note', '账号功能需要通过本地服务器打开')); return; }
+  if (!cloud.user) {
+    accountBox.append(cloud.offline ? el('span', 'account-note', '连不上服务器，账号功能暂不可用') : button('登录 / 注册', 'btn small', () => openAuth('login')));
+    return;
+  }
+  const name = el('span', 'account-name', cloud.user.username);
+  name.title = '已登录：' + cloud.user.username;
+  accountBox.append(button(cloud.planets.length ? `我的星球（${cloud.planets.length}）` : '我的星球', 'btn small', openPlanets), name, button('退出', 'btn small', logout));
+}
+
+/* ---- 登录与注册 ---- */
+function showDialog(d) { if (typeof d.showModal === 'function') d.showModal(); else d.setAttribute('open', ''); }
+function openAuth(mode) {
+  authMode = mode;
+  authTitle.textContent = mode === 'login' ? '登录' : '注册';
+  authNote.textContent = mode === 'login' ? '登录后可以把星球保存到账号里，换设备也能找回。'
+    : '用户名 3 到 20 个字符，可用字母、数字、中文、下划线和连字符。密码至少 8 位。';
+  authSubmit.textContent = mode === 'login' ? '登录' : '注册并登录';
+  authSwitch.textContent = mode === 'login' ? '没有账号？去注册' : '已有账号？去登录';
+  authPass.autocomplete = mode === 'login' ? 'current-password' : 'new-password';
+  authMsg.textContent = ''; authMsg.dataset.kind = 'info';
+  authForm.reset();
+  showDialog(authDialog);
+  authUser.focus();
+}
+function closeAuth() { if (authDialog.open) authDialog.close(); }
+async function submitAuth(e) {
+  e.preventDefault();
+  const username = authUser.value.trim(), password = authPass.value;
+  if (!username || !password) { authMsg.textContent = '请填写用户名和密码。'; authMsg.dataset.kind = 'err'; return; }
+  authSubmit.disabled = true; authMsg.textContent = '请稍候…'; authMsg.dataset.kind = 'info';
+  try {
+    cloud.user = (await api('POST', authMode === 'login' ? '/api/login' : '/api/register', { username, password })).user;
+    cloud.offline = false;
+    closeAuth();
+    await afterLogin();
+  } catch (err) { authMsg.textContent = err.message; authMsg.dataset.kind = 'err'; }
+  finally { authSubmit.disabled = false; }
+}
+async function afterLogin() {
+  cloud.currentId = null; cloud.currentKey = '';
+  renderAccount();
+  if (cloud.shared) { setStatus(`已登录：${cloud.user.username}。点“我也要生成一颗”可以创建自己的星球。`); return; }
+  setStatus(`已登录：${cloud.user.username}`);
+  try { await loadPlanetList(); } catch (e) { setStatus('登录成功，但读取星球列表失败：' + e.message); return; }
+  const latest = cloud.planets[0];
+  if (latest) restoreFromCloud(latest);
+  else if (state.planet) setStatus('已登录。当前这颗星球还没有保存到账号，点“保存星球”即可。');
+}
+async function logout() {
+  try { await api('POST', '/api/logout', {}); }
+  catch (e) { setStatus('退出失败：' + e.message); return; }
+  cloud.user = null; cloud.planets = []; cloud.currentId = null; cloud.currentKey = '';
+  clearGuestSave();            // 退出时清掉本机的访客存档，避免不同账号在同一台设备上串数据
+  if (planetsDialog.open) planetsDialog.close();
+  clearScene();
+  renderAccount();
+  showFormMsg('已退出登录。');
+}
+
+/* ---- 账号里的星球 ---- */
+function exitShared() { cloud.shared = false; app.classList.remove('is-shared'); sharedBar.hidden = true; }
+function restoreFromCloud(p) {
+  exitShared();
+  cloud.currentId = p.id; cloud.currentKey = planetKey(p.sentence, p.variant);
+  setSliders(p.time, p.chaos);
+  generate({ text: p.sentence, variant: p.variant, restore: { name: p.name, nameEdited: true } });
+}
+async function loadPlanetList() {
+  const data = await api('GET', '/api/planets');
+  cloud.planets = data.planets; cloud.max = data.max || 20;
+  renderAccount(); updateShareButton();
+}
+/** 当前画面上的星球如果就是账号里保存的那一颗，返回它 */
+function currentCloudPlanet() {
+  return cloud.currentId !== null && cloud.currentKey === planetKey(state.text, state.variant) ? cloud.planets.find((p) => p.id === cloud.currentId) : null;
+}
+function replacePlanet(p) {
+  const i = cloud.planets.findIndex((x) => x.id === p.id);
+  if (i >= 0) cloud.planets.splice(i, 1);
+  cloud.planets.unshift(p);
+}
+function updateShareButton() { btnShare.textContent = (currentCloudPlanet() || {}).shared ? '取消分享' : '分享星球'; }
+async function saveToCloud() {
+  const key = planetKey(state.text, state.variant);
+  const existing = cloud.currentId !== null && cloud.currentKey === key;
+  const body = { name: state.name, sentence: state.text, variant: state.variant, time: state.time, chaos: state.chaos };
+  const data = await api(existing ? 'PUT' : 'POST', existing ? `/api/planets/${cloud.currentId}` : '/api/planets', body);
+  cloud.currentId = data.planet.id; cloud.currentKey = key;
+  replacePlanet(data.planet);
+  clearGuestSave();
+  renderAccount(); updateShareButton();
+  setStatus(existing ? `已更新账号里的「${data.planet.name}」。` : `已保存到账号：「${data.planet.name}」。在“我的星球”里可以查看、分享或删除。`);
+  return data.planet;
+}
+async function onSave() {
+  if (!state.planet || state.phase !== 'ready') return;
+  if (!cloud.user) { saveGuest(); return; }
+  btnSave.disabled = true;
+  try { await saveToCloud(); }
+  catch (e) {
+    setStatus('保存失败：' + e.message);
+    if (e.status === 401) { cloud.user = null; cloud.planets = []; renderAccount(); openAuth('login'); }
+  }
+  finally { btnSave.disabled = state.phase !== 'ready'; }
+}
+async function shareCurrent() {
+  if (!state.planet || state.phase !== 'ready') return;
+  if (!cloud.enabled) { setStatus('账号功能需要通过本地服务器打开。'); return; }
+  if (!cloud.user) { setStatus('登录后才能分享星球。'); openAuth('login'); return; }
+  btnShare.disabled = true;
+  try {
+    const saved = currentCloudPlanet() || (await saveToCloud());
+    const data = await api('POST', `/api/planets/${saved.id}/share`, { shared: !saved.shared });
+    replacePlanet(data.planet);
+    updateShareButton();
+    if (data.planet.shared) showShareStatus(shareUrl(data.planet.shareToken));
+    else setStatus('已取消分享，链接已失效。');
+  } catch (e) {
+    setStatus(e.message);
+    if (e.status === 401) { cloud.user = null; cloud.planets = []; renderAccount(); openAuth('login'); }
+  }
+  finally { btnShare.disabled = state.phase !== 'ready'; }
+}
+function showShareStatus(url) {
+  const a = el('a', 'share-url', url);
+  a.href = url; a.target = '_blank'; a.rel = 'noopener';
+  const b = button('复制链接', 'btn small', async () => { b.textContent = (await copyText(url)) ? '已复制' : '请手动复制上面的链接'; });
+  statusEl.replaceChildren(document.createTextNode('已开启分享：拿到这个链接的人都能只读查看。'), a, b);
+}
+async function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* 换旧办法再试 */ }
+  }
+  const ta = el('textarea');
+  ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.append(ta); ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+  ta.remove();
+  return ok;
+}
+
+/* ---- “我的星球”列表 ---- */
+function openPlanets() {
+  renderPlanetList();
+  planetsMsg.textContent = ''; planetsMsg.dataset.kind = 'info';
+  showDialog(planetsDialog);
+  loadPlanetList().then(renderPlanetList).catch((e) => { planetsMsg.textContent = e.message; planetsMsg.dataset.kind = 'err'; });
+}
+function closePlanets() { if (planetsDialog.open) planetsDialog.close(); }
+function setPlanetsMsg(text, isError) { planetsMsg.textContent = text; planetsMsg.dataset.kind = isError ? 'err' : 'info'; }
+function renderPlanetList() {
+  planetList.replaceChildren();
+  if (!cloud.planets.length) { planetList.append(el('li', 'planet-empty', '还没有保存过星球。生成一颗后点“保存星球”，它就会出现在这里。')); return; }
+  for (const p of cloud.planets) planetList.append(planetRow(p));
+  planetList.append(el('li', 'planet-empty', `已保存 ${cloud.planets.length} / ${cloud.max} 颗。`));
+}
+function planetRow(p) {
+  const li = el('li', 'planet-row' + (currentCloudPlanet() === p ? ' is-current' : ''));
+  const top = el('div', 'row-top');
+  top.append(el('h3', '', p.name), el('span', 'badge', p.shared ? '已分享' : '私密'));
+  const actions = el('div', 'row-actions');
+  const bDel = button('删除', 'btn small', async () => {
+    if (bDel.dataset.arm) { clearTimeout(bDel._timer); await deletePlanet(p); return; }
+    bDel.dataset.arm = '1'; bDel.textContent = '确认删除';
+    bDel._timer = setTimeout(() => { delete bDel.dataset.arm; bDel.textContent = '删除'; }, 4000);
+  });
+  actions.append(
+    button('载入', 'btn small', () => { closePlanets(); restoreFromCloud(p); }),
+    button(p.shared ? '取消分享' : '分享', 'btn small', () => setShared(p, !p.shared)),
+    bDel);
+  li.append(top, el('p', 'sentence', '「' + p.sentence + '」'), actions);
+  if (p.shared) {
+    const url = shareUrl(p.shareToken);
+    li.append(button('复制链接', 'btn small', async () => setPlanetsMsg((await copyText(url)) ? '链接已复制。' : '请手动复制：' + url, false)), el('span', 'share-link', url));
+  }
+  return li;
+}
+async function setShared(p, shared) {
+  try {
+    const data = await api('POST', `/api/planets/${p.id}/share`, { shared });
+    replacePlanet(data.planet);
+    renderPlanetList(); updateShareButton();
+    setPlanetsMsg(shared ? '已开启分享：拿到链接的人可以只读查看这颗星球。' : '已取消分享，链接已失效。', false);
+  } catch (e) {
+    setPlanetsMsg(e.message, true);
+    if (e.status === 401) { closePlanets(); cloud.user = null; renderAccount(); openAuth('login'); }
+  }
+}
+async function deletePlanet(p) {
+  try {
+    await api('DELETE', `/api/planets/${p.id}`);
+    cloud.planets = cloud.planets.filter((x) => x.id !== p.id);
+    if (cloud.currentId === p.id) { cloud.currentId = null; cloud.currentKey = ''; }
+    renderPlanetList(); renderAccount(); updateShareButton();
+    setPlanetsMsg(`已删除「${p.name}」。`, false);
+  } catch (e) { setPlanetsMsg(e.message, true); }
+}
+
+/* ---- 别人分享的星球：只读 ---- */
+async function initShared(token) {
+  cloud.shared = true;
+  app.classList.add('is-shared');
+  sharedBar.hidden = false;
+  sharedText.textContent = '正在打开分享的星球…';
+  try {
+    const p = (await api('GET', '/api/shared/' + encodeURIComponent(token))).planet;
+    sharedText.textContent = `「${p.owner}」分享的星球 · 只读`;
+    setSliders(p.time, p.chaos);
+    await generate({ text: p.sentence, variant: p.variant, restore: { name: p.name, nameEdited: true } });
+    setStatus('可以拖动旋转、点选生命、调节滑杆；这些改动只留在你的屏幕上。');
+  } catch (e) {
+    // 链接无效：收起舞台，把原因显示在输入面板里
+    app.classList.remove('has-planet'); app.classList.add('is-intro');
+    sharedText.textContent = e.message;
+  }
+}
+
+/* ---- 本机存储（未登录时使用） ---- */
+function storageUsable() {
+  try { const k = STORE_KEY + '/probe'; localStorage.setItem(k, '1'); localStorage.removeItem(k); return true; }
+  catch (e) { return false; }
+}
+function clearGuestSave() { if (storageOK) { try { localStorage.removeItem(STORE_KEY); } catch (e) { /* 忽略 */ } } }
+function saveGuest() {
+  if (!storageOK) { setStatus('本机存储不可用，无法保存。'); return; }
+  const data = { v: 1, text: state.text, variant: state.variant, time: state.time, chaos: state.chaos, name: state.name, nameEdited: state.nameEdited };
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(data));
+    setStatus(cloud.enabled ? '已保存在这台设备的浏览器里。登录后可以保存到账号，换设备也能找回。' : '已保存到本机：句子、名称和当前参数。刷新页面后会自动恢复。');
+  } catch (e) { setStatus('保存失败：浏览器拒绝了本地存储的写入。'); }
+}
+function loadSaved() {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (!raw) return null;
+    const d = JSON.parse(raw);
+    if (!d || typeof d.text !== 'string') return null;
+    const text = cleanText(d.text);
+    if (!text) return null;
+    const num = (v, def) => (typeof v === 'number' && isFinite(v) ? clamp(v, 0, 1) : def);
+    return {
+      text, variant: Number.isInteger(d.variant) && d.variant >= 0 ? Math.min(d.variant, 9999) : 0,
+      time: num(d.time, DEFAULTS.time), chaos: num(d.chaos, DEFAULTS.chaos),
+      name: typeof d.name === 'string' ? cleanText(d.name).slice(0, 24) : '', nameEdited: !!d.nameEdited,
+    };
+  } catch (e) { return null; }
+}
+function safeFileName(s) {
+  const n = String(s || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  return (n || '星球') + '.png';
+}
+function drawCaption(g) {
+  const d = view.dpr, pad = Math.round(26 * d), maxW = view.W - pad * 2, y = view.H - pad - Math.round(24 * d);
+  g.save();
+  g.textBaseline = 'alphabetic'; g.shadowColor = 'rgba(0,0,0,0.8)'; g.shadowBlur = 8 * d;
+  g.fillStyle = 'rgba(240,243,255,0.95)';
+  g.font = `600 ${Math.round(26 * d)}px ${FONT_SERIF}`;
+  g.fillText(state.name || '', pad, y);
+  g.font = `${Math.round(14 * d)}px ${FONT_SANS}`;
+  g.fillStyle = 'rgba(196,204,238,0.92)';
+  let line = `「${state.text}」`;
+  while (line.length > 2 && g.measureText(line).width > maxW) line = line.slice(0, -2) + '…';
+  g.fillText(line, pad, y + Math.round(24 * d));
+  g.restore();
+}
+function exportPNG() {
+  if (!state.planet || state.phase !== 'ready') return;
+  render(performance.now());
+  const c = document.createElement('canvas');
+  c.width = view.W; c.height = view.H;
+  const g = c.getContext('2d', { willReadFrequently: true });      // 留在内存里绘制，导出时不必从显卡回读
+  paintBackdrop(g, c.width, c.height);
+  drawScene(g, performance.now());
+  drawCaption(g);
+  const name = safeFileName(state.name);
+  c.toBlob((blob) => {
+    if (!blob) { setStatus('导出失败：浏览器没有生成图片。'); return; }
+    const url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = name; document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    setStatus(`已导出 ${name}（${c.width}×${c.height}）。`);
+  }, 'image/png');
+}
+
+/* ================================================================
+ * 9. 事件绑定与启动
+ * ================================================================ */
+function bindEvents() {
+  form.addEventListener('submit', (e) => { e.preventDefault(); if (!composing) onGenerate(); });
+  sentence.addEventListener('compositionstart', () => { composing = true; });
+  sentence.addEventListener('compositionend', () => { composing = false; onSentenceInput(); });
+  sentence.addEventListener('input', onSentenceInput);
+  examples.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-example]');
+    if (!b) return;
+    sentence.value = b.dataset.example; onSentenceInput(); sentence.focus();
+    showFormMsg('已填入示例，点击“生成星球”即可。');
+  });
+  timeInput.addEventListener('input', () => { state.time = timeInput.value / 100; updateSliderUI(); updateLifeStates(); state.surfaceDirty = true; invalidate(); });
+  chaosInput.addEventListener('input', () => { state.chaos = chaosInput.value / 100; updateSliderUI(); state.surfaceDirty = true; invalidate(); });
+  btnReimagine.addEventListener('click', onReimagine);
+  btnSave.addEventListener('click', onSave);
+  btnShare.addEventListener('click', shareCurrent);
+  btnExport.addEventListener('click', exportPNG);
+  authForm.addEventListener('submit', submitAuth);
+  authSwitch.addEventListener('click', () => openAuth(authMode === 'login' ? 'register' : 'login'));
+  authCancel.addEventListener('click', closeAuth);
+  planetsClose.addEventListener('click', closePlanets);
+  btnPause.addEventListener('click', () => { state.paused = !state.paused; applyMotionPref(); invalidate(); });
+  btnClear.addEventListener('click', () => { if (confirmBox.hidden) openConfirm(); else closeConfirm(); });
+  btnClearNo.addEventListener('click', closeConfirm);
+  btnClearYes.addEventListener('click', resetAll);
+  lifeList.addEventListener('click', (e) => { const b = e.target.closest('.life-btn'); if (b) selectLife(Number(b.dataset.i), true); });
+  nameInput.addEventListener('input', () => {
+    if (!state.planet) return;
+    state.name = nameInput.value.trim() || state.planet.recipe.name; state.nameEdited = true;
+    stage.setAttribute('aria-label', `星球视图：${ARCH[state.planet.recipe.arch].label}「${state.name}」。可以左右拖动旋转，生命标记可以点击。`);
+  });
+  nameInput.addEventListener('blur', () => { if (state.planet && !nameInput.value.trim()) nameInput.value = state.name; });
+  // 拖动旋转
+  let drag = null;
+  stage.addEventListener('pointerdown', (e) => {
+    if (!state.planet || state.phase !== 'ready') return;
+    drag = { id: e.pointerId, x: e.clientX, rot: state.rot };
+    state.dragging = true; state.rotAnim = null;
+    stage.setPointerCapture(e.pointerId); stage.classList.add('dragging');
+  });
+  stage.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    state.rot = drag.rot + ((e.clientX - drag.x) * view.dpr / view.R) * 1.1;
+    invalidate();
+  });
+  const endDrag = (e) => { if (drag && e.pointerId === drag.id) { drag = null; state.dragging = false; stage.classList.remove('dragging'); } };
+  stage.addEventListener('pointerup', endDrag);
+  stage.addEventListener('pointercancel', endDrag);
+  // 键盘与窗口
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !confirmBox.hidden) closeConfirm(); });
+  window.addEventListener('resize', () => { layoutPending = true; invalidate(); });
+  if (typeof ResizeObserver === 'function') new ResizeObserver(() => { layoutPending = true; invalidate(); }).observe(stage);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { lastNow = 0; invalidate(); } });
+  const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const onMotion = () => { state.motion = !mq.matches; if (!state.motion) { state.rotAnim = null; gather.active = false; } applyMotionPref(); invalidate(); };
+  if (mq.addEventListener) mq.addEventListener('change', onMotion); else if (mq.addListener) mq.addListener(onMotion);
+}
+
+function init() {
+  cacheDom(); makeStars(); makeDust(); makeMarkerButtons(); bindEvents();
+  const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+  state.motion = !mq.matches;
+  applyMotionPref();
+  updateSliderUI();
+  resize();
+  syncPhase();
+  applyBackdropCSS(backdropSpec());
+  renderAccount();
+  storageOK = storageUsable();
+  if (!storageOK) {
+    storageNote.hidden = false;
+    document.querySelector('.privacy').textContent = '只在本机生成，句子不会上传；本机存储不可用，保存功能已停用';
+  }
+  start();
+}
+/** 启动后：先看是不是分享页、是否已登录，再决定恢复哪颗星球 */
+async function start() {
+  invalidate();
+  const saved = storageOK ? loadSaved() : null;
+  const shareToken = cloud.enabled ? (location.pathname.match(/^\/s\/([A-Za-z0-9_-]{16,64})\/?$/) || [])[1] : null;
+  if (cloud.enabled) {
+    try { cloud.user = (await api('GET', '/api/me')).user; }
+    catch (e) { cloud.offline = true; }
+    renderAccount();
+  }
+  if (shareToken) return initShared(shareToken);
+  if (cloud.user) {
+    try { await loadPlanetList(); } catch (e) { setStatus('读取星球列表失败：' + e.message); }
+    if (cloud.planets.length) return restoreFromCloud(cloud.planets[0]);
+    if (!saved) return;
+  }
+  if (saved) {
+    sentence.value = saved.text; updateCounter();
+    setSliders(saved.time, saved.chaos);
+    generate({ text: saved.text, variant: saved.variant, restore: saved });
+  }
+}
+init();
+})();
+</script>
+</body>
+</html>
