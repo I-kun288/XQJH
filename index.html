@@ -63,6 +63,8 @@ button,input{font:inherit;color:inherit}
   padding:26px 20px 22px;display:flex;flex-direction:column;gap:14px}
 #app.is-intro #panel{display:none}
 #app.is-intro #stage{pointer-events:none}
+/* 生成星球或进入只读页时，主页底部横条让位（不遮挡舞台） */
+#app.has-planet ~ #homeStrip, #app.is-shared ~ #homeStrip{display:none}
 
 /* 生成后：星球在上，信息与控制在下（窄屏） */
 #app.has-planet{grid-template-rows:auto minmax(180px,1fr) minmax(0,.95fr);grid-template-areas:"top" "stage" "panel"}
@@ -156,6 +158,29 @@ dialog.dialog::backdrop{background:rgba(2,3,10,.62)}
 .card-time{font-size:12px;color:var(--ink-3)}
 .explore-entry{font-size:13px}
 .explore-entry a{color:var(--accent)}
+
+/* ---------- 主页底部横条：最近公开的星球 ---------- */
+#homeStrip{position:fixed;left:0;right:0;bottom:0;z-index:3;padding:10px 16px calc(12px + env(safe-area-inset-bottom));
+  background:linear-gradient(180deg,rgba(4,5,13,0) 0,rgba(4,5,13,.86) 38%,rgba(4,5,13,.96) 100%);
+  pointer-events:none}
+#homeStrip .strip-inner{pointer-events:auto;max-width:1080px;margin:0 auto;display:flex;flex-direction:column;gap:8px}
+#homeStrip .strip-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+#homeStrip .strip-title{font-family:var(--serif);font-size:15px;letter-spacing:.08em;color:var(--ink-2)}
+#homeStrip .strip-more{font-size:13px;color:var(--accent);text-decoration:none;white-space:nowrap}
+#homeStrip .strip-more:hover{text-decoration:underline}
+#homeStrip .strip-track{display:flex;gap:10px;overflow-x:auto;scrollbar-width:thin;padding-bottom:4px;-webkit-overflow-scrolling:touch}
+#homeStrip .strip-card{flex:0 0 auto;width:128px;display:flex;flex-direction:column;gap:4px;padding:8px;border-radius:12px;
+  border:1px solid var(--line);background:var(--panel);text-decoration:none;color:var(--ink)}
+#homeStrip .strip-card .card-thumb{aspect-ratio:1/1;border-radius:8px}
+#homeStrip .strip-card h4{font-family:var(--serif);font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#homeStrip .strip-card p{font-size:11.5px;color:var(--ink-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#homeStrip .strip-empty{font-size:13px;color:var(--ink-3);padding:2px 2px 6px}
+#homeStrip .strip-empty a{color:var(--accent);text-decoration:none}
+#homeStrip .strip-empty a:hover{text-decoration:underline}
+@media (max-width:600px){
+  #homeStrip{padding:8px 10px calc(10px + env(safe-area-inset-bottom))}
+  #homeStrip .strip-card{width:104px}
+}
 
 /* ---------- 探索页：公开的星球 ---------- */
 #explore{position:fixed;inset:0;z-index:3;overflow-y:auto;padding:max(16px,env(safe-area-inset-top)) 16px 48px}
@@ -398,6 +423,16 @@ details.rules[open] summary::before{content:"–"}
     </section>
   </div>
 </main>
+
+<section id="homeStrip" aria-label="最近公开的星球" hidden>
+  <div class="strip-inner">
+    <div class="strip-head">
+      <span class="strip-title">最近公开的星球</span>
+      <a class="strip-more" href="/explore">查看全部 →</a>
+    </div>
+    <div class="strip-track" id="homeStripTrack"></div>
+  </div>
+</section>
 
 <dialog id="authDialog" class="dialog" aria-labelledby="authTitle">
   <form id="authForm" method="dialog" novalidate>
@@ -1812,6 +1847,7 @@ let timeInput, timeOut, chaosInput, chaosOut, btnGenerate, btnReimagine, btnSave
 let accountBox, authDialog, authForm, authTitle, authNote, authUser, authPass, authMsg, authSubmit, authSwitch, authCancel;
 let planetsDialog, planetList, planetsMsg, planetsClose, btnShare, sharedBar, sharedText;
 let btnPublic, planetState, exploreEl, exploreList, exploreMsg, btnMore, exploreCount, exploreEntry;
+let homeStrip, homeStripTrack;
 let controlsTitle, previewNote, nameLabel, notAvailable, naTitle, naText, nicknameForm, nicknameInput, nicknameSave;
 
 function cacheDom() {
@@ -1829,6 +1865,7 @@ function cacheDom() {
   btnShare = $('btnShare'); sharedBar = $('sharedBar'); sharedText = $('sharedText');
   btnPublic = $('btnPublic'); planetState = $('planetState');
   exploreEl = $('explore'); exploreList = $('exploreList'); exploreMsg = $('exploreMsg'); btnMore = $('btnMore'); exploreCount = $('exploreCount'); exploreEntry = $('exploreEntry');
+  homeStrip = $('homeStrip'); homeStripTrack = $('homeStripTrack');
   controlsTitle = $('controlsTitle'); previewNote = $('previewNote'); nameLabel = $('nameLabel');
   notAvailable = $('notAvailable'); naTitle = $('naTitle'); naText = $('naText');
   nicknameForm = $('nicknameForm'); nicknameInput = $('nickname'); nicknameSave = $('nicknameSave');
@@ -2487,10 +2524,46 @@ const byOwner = (p, verb) => (p.owner ? `「${p.owner}」${verb}的星球 · 只
 const initShared = (token) => initReadonly('/api/shared/' + encodeURIComponent(token), (p) => byOwner(p, '分享'), '链接已失效');
 const initPublic = (token) => initReadonly('/api/public/planets/' + encodeURIComponent(token), (p) => byOwner(p, '公开'), '这颗星球没有公开');
 
+/* ---- 主页底部横条：只取前一页（最多 12 颗），不足时优雅省略 ---- */
+async function loadHomeStrip() {
+  if (!cloud.enabled || !homeStrip) return;
+  homeStrip.hidden = false;
+  homeStripTrack.replaceChildren();
+  try {
+    const data = await api('GET', '/api/public/planets?page=1');
+    if (!data.planets.length) {
+      const empty = el('p', 'strip-empty', '还没有公开的星球。');
+      const a = el('a', '', '生成一颗，让它出现在这里');
+      a.href = '/';
+      empty.append(document.createTextNode(' '), a);
+      homeStripTrack.append(empty);
+      return;
+    }
+    for (const p of data.planets.slice(0, 8)) homeStripTrack.append(stripCard(p));
+  } catch (e) {
+    homeStrip.hidden = true;     // 加载失败就藏起来，不打扰主页
+  }
+}
+function stripCard(p) {
+  const a = el('a', 'strip-card');
+  a.href = publicUrl(p.token);
+  const thumb = el('span', 'card-thumb');
+  if (typeof p.thumb === 'string' && p.thumb.startsWith('data:image/jpeg;base64,')) {
+    const img = el('img');
+    img.alt = `「${p.name}」的预览图`; img.width = 96; img.height = 96; img.loading = 'lazy';
+    img.addEventListener('error', () => thumb.replaceChildren(el('span', 'thumb-empty', '暂无预览')));
+    img.src = p.thumb;
+    thumb.append(img);
+  } else thumb.append(el('span', 'thumb-empty', '暂无预览'));
+  a.append(thumb, el('h4', '', p.name), el('p', '', p.owner ? `由 ${p.owner}` : '由一位匿名用户'));
+  return a;
+}
+
 /* ---- 探索页：展示所有公开的星球 ---- */
 function initExplore() {
   exploreEl.hidden = false;
   app.hidden = true;
+  homeStrip.hidden = true;       // 探索页是全屏滚动，主页横条不出现
   document.title = '公开的星球 · 一句话长成一颗星球';
   loadExplore(1);
 }
@@ -2718,6 +2791,8 @@ async function start() {
   const publicToken = cloud.enabled ? (path.match(/^\/p\/([A-Za-z0-9_-]{16,64})\/?$/) || [])[1] : null;
   const shareToken = cloud.enabled ? (path.match(/^\/s\/([A-Za-z0-9_-]{16,64})\/?$/) || [])[1] : null;
   const saved = storageOK ? loadSaved() : null;
+  // 主页之外的页面（分享/公开详情）不显示底部横条
+  if (publicToken || shareToken) homeStrip.hidden = true;
   if (cloud.enabled) {
     try { cloud.user = (await api('GET', '/api/me')).user; }
     catch (e) { cloud.offline = true; }
@@ -2725,6 +2800,8 @@ async function start() {
   }
   if (publicToken) return initPublic(publicToken);
   if (shareToken) return initShared(shareToken);
+  // 走到这里就是主页：拉取底部横条
+  loadHomeStrip();
   if (cloud.user) {
     try { await loadPlanetList(); } catch (e) { setStatus('读取星球列表失败：' + e.message); }
     if (cloud.planets.length) return restoreFromCloud(cloud.planets[0]);
